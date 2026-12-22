@@ -430,3 +430,49 @@ fn learned_names_appear_in_props() -> io::Result<()> {
     assert!(output.contains("0xd150"));
     Ok(())
 }
+
+#[test]
+fn settings_file_is_copied_without_writing_to_the_camera() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let target = home.path().join("backup.dat");
+    let path = target.to_string_lossy().into_owned();
+    let export = ["config", "export", &path];
+    let mut camera = FakeCamera::a7r5();
+    camera.settings_file = b"sony settings".to_vec();
+
+    let (output, result) = run(&mut camera, &export);
+    assert!(result.is_ok());
+    assert!(output.starts_with("saved 13 bytes to "));
+    assert_eq!(fs::read(&target)?, b"sony settings");
+    assert!(camera.writes.is_empty());
+
+    camera.settings_file = b"newer".to_vec();
+    assert!(run(&mut camera, &export).1.is_err(), "never overwrites");
+    assert_eq!(fs::read(&target)?, b"sony settings");
+    Ok(())
+}
+
+#[test]
+fn incomplete_or_unavailable_settings_file_is_not_saved() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let target = home.path().join("backup.dat");
+    let path = target.to_string_lossy().into_owned();
+    let export = ["config", "export", &path];
+    let mut camera = FakeCamera::a7r5();
+    let failed = |camera: &mut FakeCamera| error(run(camera, &export).1);
+    assert!(failed(&mut camera).contains("0 bytes instead of 0"));
+    camera.settings_file = vec![7; 10];
+    camera.announced_size = Some(11);
+    assert!(failed(&mut camera).contains("10 bytes instead of 11"));
+    camera.announced_size = None;
+    camera.refuse = Some((0x1009, 0x2019));
+    assert!(failed(&mut camera).contains("0x2019"));
+
+    camera.refuse = None;
+    camera.requests.clear();
+    camera.property(0xD271).current = Value::Unsigned(0);
+    assert!(failed(&mut camera).contains("cannot save its settings now"));
+    assert!(!camera.requests.contains(&0x1008));
+    assert!(!target.exists());
+    Ok(())
+}

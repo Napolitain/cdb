@@ -20,6 +20,7 @@ cdb undo                             # reverse the last one
 cdb config save camera.toml          # settings as a file, made for git
 cdb config diff camera.toml          # how the camera differs from it
 cdb config apply camera.toml         # make the camera match it
+cdb config export [FILE]             # copy the camera's own settings file
 cdb preset save portrait iso aperture
 cdb preset apply portrait            # also: preset list, preset show
 
@@ -38,6 +39,10 @@ configuration holds those that can be changed at the time, so it is not a full b
 of the camera: button assignments, for example, are not included. cdb never changes
 debug mode, network, USB power, date, file numbering or card formatting. A
 value shown as `#9` has no documented meaning yet.
+
+`cdb config export` copies the file that the camera's Save/Load Settings menu makes, in
+Sony's own format. It may contain personal data, so think before publishing it. cdb
+cannot load it back; use the camera's menu for that.
 
 `cdb learn` asks you to change a menu item on the camera, finds the property that moved,
 and keeps your name for it in `~/.cdb/learned.toml`. Learned names only affect what `props`

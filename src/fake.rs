@@ -13,6 +13,7 @@ use crate::{
 
 const A7R5: &[u8] = include_bytes!("../tests/fixtures/ilce-7rm5-4.00.bin");
 const GENERAL_ERROR: u16 = 0x2002;
+const INVALID_OBJECT: u16 = 0x2009;
 
 /// Reaction to a property being written.
 type Rule = fn(&mut FakeCamera, u16);
@@ -38,6 +39,10 @@ pub struct FakeCamera {
     pub rules: Vec<Rule>,
     /// Values that change by themselves: one step after each property listing.
     pub script: VecDeque<Vec<(u16, Value)>>,
+    /// Contents of the settings file.
+    pub settings_file: Vec<u8>,
+    /// Size announced for the settings file, if not the real one.
+    pub announced_size: Option<u32>,
     /// Whether a previous program left its session open.
     pub session_open: bool,
     output: Vec<u8>,
@@ -126,8 +131,28 @@ impl FakeCamera {
                     self.property(code).current = value;
                 }
             }
+            0x1008 | 0x1009 if parameters.get(..4) != Some(&[4, 0xC0, 0xFF, 0xFF]) => {
+                self.reply(code, id, None, INVALID_OBJECT);
+            }
+            0x1008 => {
+                let info = self.settings_file_info();
+                self.reply(code, id, Some(&info), 0x2001);
+            }
+            0x1009 => {
+                let data = self.settings_file.clone();
+                self.reply(code, id, Some(&data), 0x2001);
+            }
             _ => self.reply(code, id, None, 0x2001),
         }
+    }
+
+    fn settings_file_info(&self) -> Vec<u8> {
+        let size = u32::try_from(self.settings_file.len()).unwrap_or(u32::MAX);
+        let mut info = vec![0; 8];
+        info.extend(self.announced_size.unwrap_or(size).to_le_bytes());
+        // A real A7R V leaves the name, dates and keywords empty.
+        info.extend([0; 44]);
+        info
     }
 
     /// Accepts a write only if a real camera would: writable, and a listed value.

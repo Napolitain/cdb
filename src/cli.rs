@@ -116,6 +116,11 @@ enum ConfigCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Copy the camera's own settings file, without changing the camera
+    Export {
+        #[arg(default_value = "camera-settings.dat")]
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -338,6 +343,9 @@ fn answer<W: Wire>(
             }
             editor.save(&[], file, out)
         }
+        Command::Config(ConfigCommand::Export { file }) => {
+            export(editor.session, &properties, file, out)
+        }
         Command::Config(ConfigCommand::Diff { file }) => editor.match_file(file, true, out),
         Command::Config(ConfigCommand::Apply { file, dry_run }) => {
             editor.match_file(file, *dry_run, out)
@@ -493,6 +501,21 @@ impl<W: Wire> Editor<'_, W> {
         }
         self.change(&config.settings, dry_run, out)
     }
+}
+
+/// Copies the camera's settings file, never overwriting an existing file.
+fn export<W: Wire>(
+    session: &mut Session<W>,
+    properties: &Properties,
+    path: &Path,
+    out: &mut impl Write,
+) -> Result<()> {
+    let data = sony::settings_file(session, properties)?;
+    fs::File::create_new(path)
+        .and_then(|mut target| target.write_all(&data))
+        .map_err(|error| failure(&format!("{}: {error}", path.display())))?;
+    writeln!(out, "saved {} bytes to {}", data.len(), path.display())?;
+    Ok(())
 }
 
 fn finish(outcome: &Outcome) -> Result<()> {

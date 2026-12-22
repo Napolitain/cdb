@@ -2,7 +2,7 @@
 
 use std::{thread, time::Duration};
 
-use crate::ptp::{Reader, Result, Session, Value, Wire};
+use crate::ptp::{Error, Reader, Result, Session, Value, Wire};
 
 mod names;
 
@@ -241,6 +241,45 @@ impl Properties {
             problem,
         })
     }
+}
+
+/// Object handle Sony reserves for the camera's settings file.
+const SETTINGS_FILE: u32 = 0xFFFF_C004;
+/// Property telling whether the settings file can be read: 1 means yes.
+const SETTINGS_FILE_READY: u16 = 0xD271;
+
+/// Reads the file that the camera's own "Save/Load Settings" menu makes, in Sony's
+/// undocumented format. This changes nothing on the camera.
+///
+/// Follows "How to Get a Camera-Setting File" in Sony's "Camera Control PTP 3
+/// Reference" (page 114).
+///
+/// # Errors
+/// Fails if the camera cannot save its settings now, the connection fails, or the
+/// file does not have the announced size.
+pub fn settings_file<W: Wire>(
+    session: &mut Session<W>,
+    properties: &Properties,
+) -> Result<Vec<u8>> {
+    let ready = properties.get(SETTINGS_FILE_READY);
+    if ready.is_none_or(|property| property.current != Value::Unsigned(1)) {
+        return Err(Error::Protocol(
+            "the camera cannot save its settings now".to_owned(),
+        ));
+    }
+    let info = session.read(0x1008, &[SETTINGS_FILE])?;
+    let mut fields = Reader::new(&info);
+    // Storage, format and protection come before the size. The name is empty.
+    fields.take(8)?;
+    let size = fields.u32()?;
+    let data = session.read(0x1009, &[SETTINGS_FILE])?;
+    if data.is_empty() || u32::try_from(data.len()) != Ok(size) {
+        return Err(Error::Protocol(format!(
+            "settings file has {} bytes instead of {size}",
+            data.len()
+        )));
+    }
+    Ok(data)
 }
 
 /// Reads every property the camera reports. Requires [`connect`] first.
