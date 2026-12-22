@@ -35,7 +35,7 @@ fn camera() -> FakeCamera {
             },
         ),
         property(
-            0xD001,
+            0xD05A,
             3,
             [1, 0],
             Value::Signed(-2),
@@ -110,10 +110,10 @@ fn props_json_keeps_values_access_and_choices() {
     assert!(result.is_ok());
     let json: Json = serde_json::from_str(&output).unwrap_or_default();
     let access: Vec<_> = (0..3).map(|index| &json[index]["access"]).collect();
-    assert_eq!(access, ["locked", "ro", "rw"]);
-    assert_eq!(json[0]["current"], -2);
-    assert_eq!(json[0]["choices"]["min"], -10);
-    assert_eq!(json[1]["current"], "hé");
+    assert_eq!(access, ["ro", "locked", "rw"]);
+    assert_eq!(json[1]["current"], -2);
+    assert_eq!(json[1]["choices"]["min"], -10);
+    assert_eq!(json[0]["current"], "hé");
     assert_eq!(
         json[2]["choices"]["settable"],
         serde_json::json!([100, 200])
@@ -126,10 +126,10 @@ fn props_can_be_filtered() {
     let (output, _) = run(&mut camera(), &["props", "D21E"]);
     assert!(output.contains("0xd21e  rw"));
     assert!(output.contains("(2 choices)"));
-    assert!(!output.contains("0xd001"));
+    assert!(!output.contains("0xd05a"));
     let (output, _) = run(&mut camera(), &["props", "--unknown"]);
     assert!(!output.contains("0xd21e"));
-    assert!(output.contains("0xd001  locked"));
+    assert!(output.contains("0xd05a  locked"));
     assert!(output.contains("(-10..10 step 1)"));
 }
 
@@ -212,8 +212,8 @@ fn settings_are_read_and_explained() {
     let mut camera = FakeCamera::a7r5();
     assert_eq!(run(&mut camera, &["get", "aperture"]).0, "2.8\n");
     let (output, _) = run(&mut camera, &["get"]);
-    assert!(output.contains("iso                    auto\n"));
-    assert!(output.contains("shutter-speed          6s  (locked)\n"));
+    assert!(output.contains("iso                          auto\n"));
+    assert!(output.contains("shutter-speed                6s  (locked)\n"));
     let (output, _) = run(&mut camera, &["get", "iso", "mode", "--json"]);
     let json: Json = serde_json::from_str(&output).unwrap_or_default();
     assert_eq!(json["mode"]["value"], "aperture-priority");
@@ -407,7 +407,7 @@ fn watch_prints_value_and_access_changes() {
     camera.script.push_back(change(800));
     let (output, result) = run(&mut camera, &["watch", "--seconds", "0"]);
     assert!(result.is_ok());
-    assert!(output.contains("0xd150  UsbPowerSupply") && output.contains("2 -> 1"));
+    assert!(output.contains("0xd150  USB Power Supply") && output.contains("2 -> 1"));
     assert!(output.contains("0xd21e  iso") && output.contains("auto -> 800"));
 
     camera.script.push_back(change(100));

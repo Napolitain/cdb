@@ -615,7 +615,7 @@ fn get(
         };
         writeln!(
             out,
-            "{:<22} {}{note}",
+            "{:<28} {}{note}",
             setting.name,
             setting.format(&property.current)
         )?;

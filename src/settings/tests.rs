@@ -66,15 +66,27 @@ fn values_read_as_on_the_camera() {
         ("iso", 0x0100_0064, "#16777316"),
         ("white-balance", 0x8012, "color-temperature"),
         ("drive", 0x0004_8337, "bracket-continuous-0.3ev-3"),
-        ("drive", 0x0004_8510, "bracket-single-1ev-5"),
-        ("drive", 0x0004_8936, "bracket-single-0.3ev-9"),
-        ("drive", 0x0004_C237, "#311863"),
+        ("drive", 0x0005_8510, "bracket-single-1ev-5"),
+        ("drive", 0x0005_8340, "bracket-single-1.3ev-3"),
+        ("drive", 0x0004_C237, "bracket-continuous-0.3ev-2-plus"),
+        ("drive", 0x0005_C23E, "bracket-single-0.3ev-2-minus"),
+        ("drive", 0x0003_8005, "self-timer-2s"),
         ("drive", 0x0004_8037, "#294967"),
         ("color-temperature", 5600, "5600"),
         ("file-format", 5, "heif"),
         ("file-format", 9, "#9"),
         ("long-exposure-nr", 1, "off"),
         ("long-exposure-nr", 2, "on"),
+        ("interval-time", 30, "3"),
+        ("interval-time", 15, "1.5"),
+        ("focus-bracket-interval", 0xFFFF, "shortest"),
+        ("focus-bracket-interval", 50, "5"),
+        ("profile-knee-point", 9750, "97.5"),
+        ("white-balance-amber-blue", 192, "0"),
+        ("white-balance-amber-blue", 228, "a9"),
+        ("white-balance-green-magenta", 187, "m1.25"),
+        ("slot-recording", 0x101, "both"),
+        ("dro", 0x1F, "auto"),
         ("high-iso-nr", 1, "off"),
         ("high-iso-nr", 2, "low"),
         ("high-iso-nr", 3, "normal"),
@@ -100,6 +112,11 @@ fn every_value_of_the_real_camera_can_be_written_back() {
         };
         for value in settable {
             let text = setting.format(value);
+            assert!(
+                !text.starts_with('#'),
+                "{} lacks a label: {text}",
+                setting.name
+            );
             assert_eq!(
                 setting.parse(&text, &property).as_ref(),
                 Ok(value),
@@ -269,4 +286,41 @@ fn refusal_and_lost_connection_keep_the_outcome_accurate() {
     let (outcome, result) = change(&mut camera, &[("aperture", "4"), ("iso", "800")]);
     assert!(result.is_err());
     assert_eq!(outcome.applied.len(), 1);
+}
+
+#[test]
+fn ranges_accept_their_own_units_and_signs() {
+    let mut camera = FakeCamera::a7r5();
+    let pairs = [
+        ("look-contrast", "-3"),
+        ("look-shadows", "+2"),
+        ("interval-time", "12s"),
+        ("white-balance-green-magenta", "G1.25"),
+        ("monitor-brightness", "-3"),
+        ("interval-shots", "0"),
+        ("interval-start", "0"),
+        ("white-balance-amber-blue", "a0.25"),
+    ];
+    let (outcome, result) = change(&mut camera, &pairs);
+    assert!(result.is_ok());
+    assert_eq!(
+        find("interval-time").map(|setting| setting.choices(camera.property(0xD16B))),
+        Some(vec!["1 to 60 in steps of 1".to_owned()])
+    );
+    assert_eq!(camera.property(0xD0FB).current, Value::Signed(-3));
+    assert_eq!(camera.property(0xD0FD).current, Value::Signed(2));
+    assert_eq!(camera.property(0xD16B).current, Value::Unsigned(120));
+    assert_eq!(camera.property(0xD210).current, Value::Unsigned(197));
+    assert_eq!(
+        reasons(&outcome),
+        [
+            ("interval-start", "must be 1 to 5999 in steps of 1"),
+            ("interval-shots", "must be 1 to 9999 in steps of 1"),
+            (
+                "white-balance-amber-blue",
+                "must be b7 to a7 in steps of 0.5"
+            ),
+            ("monitor-brightness", "must be -2 to 2 in steps of 1"),
+        ]
+    );
 }

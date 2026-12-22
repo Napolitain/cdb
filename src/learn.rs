@@ -330,7 +330,7 @@ mod tests {
             assert_eq!(learned.describe(0xD150, &Value::Unsigned(raw)), label);
         }
         assert_eq!(learned.name(0xD21E), Some("iso"));
-        assert_eq!(learned.name(0xD21D), Some("MovieRecordingState"));
+        assert_eq!(learned.name(0xD21D), Some("Movie Recording State"));
         assert_eq!(learned.name(0x0001), None);
         Ok(())
     }

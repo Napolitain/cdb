@@ -32,9 +32,11 @@ Commands that change the camera accept `--dry-run`. Most commands accept `--json
 `--device ID` chooses between cameras. Presets and history live in `~/.cdb`, or in
 `$CDB_HOME`.
 
-Every change is read back from the camera before it is reported as done. A
-configuration holds the documented settings that can be changed at the time, so it is
-not a full backup of the camera: button assignments, for example, are not included. A
+Every change is read back from the camera before it is reported as done. cdb names
+about 195 settings: image, drive, exposure, color, focus, movie and display. A
+configuration holds those that can be changed at the time, so it is not a full backup
+of the camera: button assignments, for example, are not included. cdb never changes
+debug mode, network, USB power, date, file numbering or card formatting. A
 value shown as `#9` has no documented meaning yet.
 
 `cdb learn` asks you to change a menu item on the camera, finds the property that moved,
