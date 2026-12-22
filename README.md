@@ -3,7 +3,18 @@
 A command-line camera bridge, in the spirit of `adb`. It aims for complete support
 of the Sony A7R V (ILCE-7RM5) on top of a generic PTP core that other cameras can use.
 
-**Status:** foundation only. No camera commands are implemented yet.
+**Status:** early. Reading works against a simulated camera; it has not yet been
+confirmed on a real one. Nothing can be changed on the camera yet.
+
+```sh
+cdb devices              # connected cameras
+cdb info                 # model, firmware, protocol, capabilities
+cdb props [FILTER]       # every property the camera reports
+cdb props --unknown      # only those cdb has no name for
+```
+
+Add `--json` to any command, and `--device ID` to choose between cameras. Set the
+camera's USB Connection Mode to Remote Shooting (PC Remote) first.
 
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
   any PTP operation that is not on its allowlist (`src/safety.rs`).
@@ -15,6 +26,10 @@ See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit poli
 ```
 src/lib.rs      library
 src/safety.rs   allowlist of PTP operations
+src/ptp.rs      generic PTP: datasets, containers, sessions
+src/sony.rs     Sony extension: handshake and properties
+src/usb.rs      USB transport
+src/cli.rs      command line
 src/main.rs     binary (keep it thin, excluded from coverage and mutation)
 tests/          integration tests
 ```

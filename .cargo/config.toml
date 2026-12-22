@@ -1,2 +1,6 @@
 [build]
 rustflags = ["-C", "target-cpu=native"]
+
+# Apple's linker finds system libraries (libiconv) that a Nix-provided cc does not.
+[target.'cfg(target_os = "macos")']
+linker = "/usr/bin/cc"
