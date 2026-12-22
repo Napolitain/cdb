@@ -31,7 +31,8 @@ const ALLOWED: &[(u16, &str)] = &[
 
 /// Properties that may be written. Each is a documented camera setting: names and
 /// meanings agree between libgphoto2 (`ptp.h`, `config.c`) and darkgrade
-/// (`sony-property-definitions.ts`).
+/// (`sony-property-definitions.ts`), or Sony's "Camera Control PTP 3 Reference" lists
+/// them as Get/Set for the ILCE-7RM5, with the page noted.
 const WRITABLE: &[u16] = &[
     0x5005, // White balance
     0x5007, // Aperture
@@ -50,6 +51,8 @@ const WRITABLE: &[u16] = &[
     0xD157, // Subject recognition
     0xD158, // Recognition target
     0xD159, // Right/left eye
+    0xD15B, // Long exposure noise reduction (Sony reference, pages 95 and 354)
+    0xD15C, // High ISO noise reduction (Sony reference, pages 95 and 355)
     0xD1AF, // Pre-AF
     0xD1B8, // Face/eye frame display
     0xD203, // Image size

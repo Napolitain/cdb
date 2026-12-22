@@ -284,6 +284,9 @@ pub const FRAME_RATE: Labels = &[
     (0x46, "25i"),
 ];
 
+/// From Sony's "Camera Control PTP 3 Reference", page 355.
+pub const HIGH_ISO_NR: Labels = &[(0x1, "off"), (0x2, "low"), (0x3, "normal"), (0x4, "high")];
+
 pub const IMAGE_SIZE: Labels = &[(0x1, "large"), (0x2, "medium"), (0x3, "small")];
 
 pub const JPEG_QUALITY: Labels = &[

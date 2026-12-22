@@ -83,6 +83,8 @@ pub const SETTINGS: &[Setting] = &[
     setting("shutter-speed", 0xD20D, Kind::Shutter),
     setting("iso", 0xD21E, Kind::Iso),
     setting("exposure-compensation", 0x5010, Kind::Exposure),
+    setting("long-exposure-nr", 0xD15B, Kind::Labels(values::OFF_ON)),
+    setting("high-iso-nr", 0xD15C, Kind::Labels(values::HIGH_ISO_NR)),
     setting("metering", 0x500B, Kind::Labels(values::METERING)),
     setting("white-balance", 0x5005, Kind::Labels(values::WHITE_BALANCE)),
     setting("color-temperature", 0xD20F, Kind::Number),

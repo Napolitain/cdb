@@ -73,6 +73,11 @@ fn values_read_as_on_the_camera() {
         ("color-temperature", 5600, "5600"),
         ("file-format", 5, "heif"),
         ("file-format", 9, "#9"),
+        ("long-exposure-nr", 1, "off"),
+        ("long-exposure-nr", 2, "on"),
+        ("high-iso-nr", 1, "off"),
+        ("high-iso-nr", 2, "low"),
+        ("high-iso-nr", 3, "normal"),
     ];
     for (name, raw, expected) in cases {
         let label = find(name).map(|setting| setting.format(&Value::Unsigned(raw)));
