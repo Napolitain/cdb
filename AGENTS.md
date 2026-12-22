@@ -19,6 +19,7 @@ These rules are absolute and override every feature request in this repository:
 - Property writes go through `safety::WritableProperty`, which lists only documented
   settings. Extend it under the same rules. Never write a value the camera does not
   currently list as accepted.
+- Buttons are pressed only through `safety::Button`. Extend it under the same rules.
 - Test every change on the simulated camera (`src/fake.rs`) first. On a real camera,
   take a `cdb props --json` snapshot, change only documented settings, undo them, and
   compare snapshots. Never delete files from its cards.

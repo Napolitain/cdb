@@ -2,11 +2,11 @@
 
 use std::{fmt, io};
 
-use crate::safety::{Operation, WritableProperty};
+use crate::safety::{Button, Operation, WritableProperty};
 
 const HEADER_LEN: usize = 12;
 /// Upper bound for one in-memory reply; larger transfers will need streaming.
-const MAX_REPLY: usize = 64 * 1024 * 1024;
+const MAX_REPLY: usize = 512 * 1024 * 1024;
 const COMMAND: u16 = 1;
 const DATA: u16 = 2;
 const RESPONSE: u16 = 3;
@@ -14,6 +14,8 @@ const RESPONSE_OK: u16 = 0x2001;
 const SESSION_ALREADY_OPEN: u16 = 0x201E;
 /// Sony `SDIO_SetExtDevicePropValue`, reachable only through a [`WritableProperty`].
 const SET_PROPERTY: (u16, &str) = (0x9205, "Sony SDIO_SetExtDevicePropValue");
+/// Presses buttons. Like writing, it is not in the allowlist of reading operations.
+const CONTROL: (u16, &str) = (0x9207, "Sony SDIO_ControlDevice");
 
 /// Failure while talking to a camera.
 #[derive(Debug)]
@@ -137,6 +139,18 @@ impl<W: Wire> Session<W> {
     pub fn set_property(&mut self, property: WritableProperty, value: &[u8]) -> Result<()> {
         let (code, name) = SET_PROPERTY;
         self.transact(code, name, &[u32::from(property.code())], Some(value))
+            .map(drop)
+    }
+
+    /// Presses a button down or lets it go.
+    ///
+    /// # Errors
+    /// Fails if the camera refuses or the connection fails.
+    pub fn press(&mut self, button: Button, down: bool) -> Result<()> {
+        let (code, name) = CONTROL;
+        let value = if down { 2_u16 } else { 1 };
+        let parameters = [u32::from(button.code())];
+        self.transact(code, name, &parameters, Some(&value.to_le_bytes()))
             .map(drop)
     }
 

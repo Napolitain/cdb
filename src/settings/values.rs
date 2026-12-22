@@ -766,3 +766,5 @@ pub const AUDIO_SIGNALS: Labels = &[
     (0x3, "shutter-only"),
     (0x4, "all-but-shutter"),
 ];
+
+pub const SAVE_TO: Labels = &[(0x1, "computer"), (0x10, "camera"), (0x11, "both")];

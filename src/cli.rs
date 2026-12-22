@@ -14,6 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{Value as Json, json};
 
 use crate::{
+    capture::{self, Saved},
     config::Config,
     history::History,
     learn::{self, Learned},
@@ -94,6 +95,27 @@ enum Command {
     },
     /// Name unknown properties by changing settings on the camera
     Learn,
+    /// Take photos and copy them to the computer
+    Shoot {
+        /// Directory for the photos
+        #[arg(default_value = ".")]
+        directory: PathBuf,
+        /// Number of times to press the shutter button
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+        /// Seconds from one press to the next
+        #[arg(long, default_value_t = 0)]
+        every: u64,
+    },
+    /// Copy photos to the computer as they are taken, until Ctrl-C
+    Tether {
+        /// Directory for the photos
+        #[arg(default_value = ".")]
+        directory: PathBuf,
+        /// Stop after this many seconds
+        #[arg(long)]
+        seconds: Option<u64>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -169,7 +191,11 @@ struct PropsArgs {
 #[must_use]
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    if matches!(cli.command, Command::Watch { .. })
+    let stoppable = matches!(
+        cli.command,
+        Command::Watch { .. } | Command::Shoot { .. } | Command::Tether { .. }
+    );
+    if stoppable
         && let Err(error) = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
     {
         eprintln!("cdb: cannot handle Ctrl-C: {error}");
@@ -343,6 +369,20 @@ fn answer<W: Wire>(
             }
             editor.save(&[], file, out)
         }
+        Command::Shoot {
+            directory,
+            count,
+            every,
+        } => {
+            editor.prepare_photos(directory, out)?;
+            let every = Duration::from_secs(*every);
+            shoot(editor.session, directory, *count, every, cli.json, out)
+        }
+        Command::Tether { directory, seconds } => {
+            editor.prepare_photos(directory, out)?;
+            let limit = seconds.map(Duration::from_secs);
+            tether(editor.session, directory, limit, cli.json, out)
+        }
         Command::Config(ConfigCommand::Export { file }) => {
             export(editor.session, &properties, file, out)
         }
@@ -446,6 +486,17 @@ impl<W: Wire> Editor<'_, W> {
             writeln!(out, "nothing to change")?;
         }
         Ok(())
+    }
+
+    /// Makes sure photos go both to the cards and to the computer, so that a lost
+    /// connection cannot lose one, and that the directory exists.
+    fn prepare_photos(&mut self, directory: &Path, out: &mut impl Write) -> Result<()> {
+        fs::create_dir_all(directory)?;
+        let both = [("save-to".to_owned(), "both".to_owned())];
+        if get_setting(self.properties, "save-to").as_deref() == Some("both") {
+            return Ok(());
+        }
+        self.change(&both, false, out)
     }
 
     fn undo(&mut self, dry_run: bool, out: &mut impl Write) -> Result<()> {
@@ -718,6 +769,72 @@ fn show_info(
     writeln!(out, "Properties  {}", capabilities.properties.len())?;
     writeln!(out, "Controls    {}", capabilities.controls.len())?;
     Ok(())
+}
+
+fn get_setting(properties: &Properties, name: &str) -> Option<String> {
+    let (setting, property) = lookup(properties, name).ok()?;
+    Some(setting.format(&property.current))
+}
+
+fn show_photo(photo: &Saved, as_json: bool, out: &mut impl Write) -> io::Result<()> {
+    let path = photo.path.display();
+    if as_json {
+        let json = json!({"file": path.to_string(), "bytes": photo.bytes});
+        writeln!(out, "{json}")?;
+    } else {
+        let tenths = photo.bytes / 100_000;
+        writeln!(out, "{path}  ({}.{} MB)", tenths / 10, tenths % 10)?;
+    }
+    out.flush()
+}
+
+fn shoot<W: Wire>(
+    session: &mut Session<W>,
+    directory: &Path,
+    count: u32,
+    every: Duration,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let start = Instant::now();
+    for index in 0..count {
+        let due = every * index;
+        while start.elapsed() < due && !INTERRUPTED.load(Ordering::Relaxed) {
+            thread::sleep(capture::LOOK_INTERVAL.min(due.saturating_sub(start.elapsed())));
+        }
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            break;
+        }
+        capture::shoot(session, directory, &mut |photo| {
+            show_photo(&photo, as_json, out)
+        })?;
+    }
+    Ok(())
+}
+
+/// Copies new photos until the limit, Ctrl-C or an error.
+fn tether<W: Wire>(
+    session: &mut Session<W>,
+    directory: &Path,
+    limit: Option<Duration>,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    if !as_json {
+        writeln!(out, "Ready. Take photos on the camera; Ctrl-C stops.")?;
+        out.flush()?;
+    }
+    let start = Instant::now();
+    loop {
+        capture::copy_ready(session, directory, &mut |photo| {
+            show_photo(&photo, as_json, out)
+        })?;
+        let over = limit.is_some_and(|limit| start.elapsed() >= limit);
+        if over || INTERRUPTED.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        thread::sleep(capture::LOOK_INTERVAL);
+    }
 }
 
 /// Prints changes until the limit, Ctrl-C or an error.

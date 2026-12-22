@@ -476,3 +476,49 @@ fn incomplete_or_unavailable_settings_file_is_not_saved() -> io::Result<()> {
     assert!(!target.exists());
     Ok(())
 }
+
+#[test]
+fn shooting_first_makes_sure_the_cards_keep_every_photo() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let photos = home.path().join("new/photos");
+    let directory = photos.to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    let photo = |name: &str| vec![(name.to_owned(), vec![1; 2_500_000])];
+    camera.exposures = vec![photo("A.HIF"), photo("B.HIF")].into();
+    let arguments = ["shoot", &directory, "--count", "2"];
+    let (output, result) = run_in(home.path(), &mut camera, &arguments);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(output.starts_with("save-to: computer -> both\n"));
+    assert!(output.contains("A.HIF  (2.5 MB)\n") && output.contains("B.HIF"));
+    assert_eq!(fs::read_dir(&photos)?.count(), 2);
+    assert!(run_offline(home.path(), &["history"]).0.contains("save-to"));
+    Ok(())
+}
+
+#[test]
+fn nothing_is_shot_if_the_cards_would_not_keep_it() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.ignore = Some(0xD222);
+    let (_, result) = run_in(home.path(), &mut camera, &["shoot", &directory]);
+    assert!(error(result).contains("not changed"));
+    assert!(camera.controls.is_empty());
+    Ok(())
+}
+
+#[test]
+fn tether_copies_photos_without_pressing_anything() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0xD222).current = Value::Unsigned(0x11);
+    camera.photos = vec![("A.HIF".to_owned(), vec![1; 10])].into();
+    let arguments = ["tether", &directory, "--seconds", "0", "--json"];
+    let (output, result) = run_in(home.path(), &mut camera, &arguments);
+    assert!(result.is_ok(), "{result:?}");
+    let json: Json = serde_json::from_str(&output).unwrap_or_default();
+    assert_eq!(json["bytes"], 10);
+    assert!(camera.controls.is_empty() && camera.writes.is_empty());
+    Ok(())
+}

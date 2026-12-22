@@ -17,6 +17,9 @@ cdb explain iso                      # values it accepts, and whether it is lock
 cdb history                          # changes made by cdb
 cdb undo                             # reverse the last one
 
+cdb shoot photos --count 3 --every 5 # take photos and copy them to a directory
+cdb tether photos                    # copy photos as you take them, until Ctrl-C
+
 cdb config save camera.toml          # settings as a file, made for git
 cdb config diff camera.toml          # how the camera differs from it
 cdb config apply camera.toml         # make the camera match it
@@ -39,6 +42,10 @@ configuration holds those that can be changed at the time, so it is not a full b
 of the camera: button assignments, for example, are not included. cdb never changes
 debug mode, network, USB power, date, file numbering or card formatting. A
 value shown as `#9` has no documented meaning yet.
+
+`shoot` and `tether` first set the camera to save photos both on its cards and on the
+computer. The camera's own default while connected can be the computer only. With
+autofocus, the camera takes no photo until it finds focus.
 
 `cdb config export` copies the file that the camera's Save/Load Settings menu makes, in
 Sony's own format. It may contain personal data, so think before publishing it. cdb
@@ -63,6 +70,7 @@ src/ptp.rs      generic PTP: datasets, containers, sessions
 src/sony.rs     Sony extension: handshake and properties
 src/settings.rs named settings: labels, planning and applying changes
 src/config.rs   configuration files
+src/capture.rs  taking photos and copying them
 src/watch.rs    detecting property changes
 src/learn.rs    naming unknown properties with the user
 src/history.rs  change history for undo

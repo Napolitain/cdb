@@ -1,5 +1,6 @@
 //! Camera bridge library: a generic PTP core with camera-specific extensions.
 
+pub mod capture;
 pub mod cli;
 pub mod config;
 #[cfg(test)]

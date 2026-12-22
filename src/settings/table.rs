@@ -10,6 +10,7 @@ pub const SETTINGS: &[Setting] = &[
         saved: false,
         ..setting("mode", 0x500E, Kind::Labels(values::MODE))
     },
+    setting("save-to", 0xD222, Kind::Labels(values::SAVE_TO)),
     setting("aps-c", 0xD1C7, Kind::Labels(values::APS_C)),
     setting(
         "slot-recording",

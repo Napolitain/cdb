@@ -43,6 +43,16 @@ pub struct FakeCamera {
     pub settings_file: Vec<u8>,
     /// Size announced for the settings file, if not the real one.
     pub announced_size: Option<u32>,
+    /// Photos taken by each press of the shutter button.
+    pub exposures: VecDeque<Vec<(String, Vec<u8>)>>,
+    /// Photos waiting to be copied.
+    pub photos: VecDeque<(String, Vec<u8>)>,
+    /// Property listings during which new photos are not ready yet.
+    pub developing: usize,
+    /// Buttons moved, with 2 for down and 1 for up.
+    pub controls: Vec<(u16, u16)>,
+    /// Button movement to refuse.
+    pub refuse_control: Option<(u16, u16)>,
     /// Whether a previous program left its session open.
     pub session_open: bool,
     output: Vec<u8>,
@@ -103,7 +113,7 @@ impl FakeCamera {
     fn command(&mut self, code: u16, id: [u8; 4], parameters: &[u8]) {
         self.requests.push(code);
         let refused = self.refuse.filter(|(refused, _)| *refused == code);
-        if code == 0x9205 {
+        if code == 0x9205 || code == 0x9207 {
             let property = u16::from_le_bytes([parameters[0], parameters[1]]);
             self.pending = Some((code, id, property));
             return;
@@ -125,17 +135,31 @@ impl FakeCamera {
                 self.reply(code, id, Some(&info), 0x2001);
             }
             0x9209 => {
+                self.announce_photos();
                 let list = self.list();
                 self.reply(code, id, Some(&list), 0x2001);
                 for (code, value) in self.script.pop_front().unwrap_or_default() {
                     self.property(code).current = value;
                 }
             }
+            0x1008 | 0x1009 if parameters.get(..4) == Some(&[1, 0xC0, 0xFF, 0xFF]) => {
+                assert_eq!(self.developing, 0, "asked for a photo before it was ready");
+                let Some((name, data)) = self.photos.front().cloned() else {
+                    return self.reply(code, id, None, INVALID_OBJECT);
+                };
+                if code == 0x1008 {
+                    let info = self.object_info(&name, data.len());
+                    return self.reply(code, id, Some(&info), 0x2001);
+                }
+                self.photos.pop_front();
+                self.reply(code, id, Some(&data), 0x2001);
+            }
             0x1008 | 0x1009 if parameters.get(..4) != Some(&[4, 0xC0, 0xFF, 0xFF]) => {
                 self.reply(code, id, None, INVALID_OBJECT);
             }
             0x1008 => {
-                let info = self.settings_file_info();
+                // A real A7R V leaves the name empty.
+                let info = self.object_info("", self.settings_file.len());
                 self.reply(code, id, Some(&info), 0x2001);
             }
             0x1009 => {
@@ -146,13 +170,40 @@ impl FakeCamera {
         }
     }
 
-    fn settings_file_info(&self) -> Vec<u8> {
-        let size = u32::try_from(self.settings_file.len()).unwrap_or(u32::MAX);
+    fn object_info(&self, name: &str, size: usize) -> Vec<u8> {
+        let size = u32::try_from(size).unwrap_or(u32::MAX);
         let mut info = vec![0; 8];
         info.extend(self.announced_size.unwrap_or(size).to_le_bytes());
-        // A real A7R V leaves the name, dates and keywords empty.
-        info.extend([0; 44]);
+        info.extend([0; 40]);
+        info.extend(text(name));
+        info.extend([0; 3]); // No dates or keywords.
         info
+    }
+
+    /// Counts the waiting photos as a real camera does: the top bit means ready.
+    fn announce_photos(&mut self) {
+        let Some(index) = self.properties.iter().position(|p| p.code == 0xD215) else {
+            return;
+        };
+        let count = self.photos.len() as u128;
+        let ready = count > 0 && self.developing == 0;
+        if count > 0 {
+            self.developing = self.developing.saturating_sub(1);
+        }
+        self.properties[index].current = Value::Unsigned(count + if ready { 0x8000 } else { 0 });
+    }
+
+    fn control(&mut self, code: u16, payload: &[u8]) -> u16 {
+        let movement = (code, u16::from_le_bytes([payload[0], payload[1]]));
+        if self.refuse_control == Some(movement) {
+            return GENERAL_ERROR;
+        }
+        self.controls.push(movement);
+        if movement == (0xD2C2, 2) {
+            self.photos
+                .extend(self.exposures.pop_front().unwrap_or_default());
+        }
+        0x2001
     }
 
     /// Accepts a write only if a real camera would: writable, and a listed value.
@@ -197,7 +248,11 @@ impl Wire for &mut FakeCamera {
         if kind == 1 {
             self.command(code, id, &bytes[12..]);
         } else if let Some((code, id, property)) = self.pending.take() {
-            let response = self.write(property, &bytes[12..]);
+            let response = if code == 0x9207 {
+                self.control(property, &bytes[12..])
+            } else {
+                self.write(property, &bytes[12..])
+            };
             self.reply(code, id, None, response);
         }
         Ok(())

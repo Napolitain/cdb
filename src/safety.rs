@@ -5,7 +5,8 @@
 //! that no command (raw ones included) can bypass this check.
 //!
 //! Writing is separate: the only write operation is "set property", which is not
-//! in the operation list and requires a [`WritableProperty`].
+//! in the operation list and requires a [`WritableProperty`]. Pressing buttons
+//! likewise requires a [`Button`].
 
 use std::fmt;
 
@@ -28,6 +29,30 @@ const ALLOWED: &[(u16, &str)] = &[
     (0x9202, "Sony SDIO_GetExtDeviceInfo"),
     (0x9209, "Sony SDIO_GetAllExtDevicePropInfo"),
 ];
+
+/// A camera button that may be pressed. This enum is the whole list: no other control
+/// can be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    /// Shutter button, half pressed (Sony reference, page 653).
+    HalfShutter,
+    /// Shutter button, fully pressed (Sony reference, page 653).
+    Shutter,
+}
+
+impl Button {
+    /// Every allowed button.
+    pub const ALL: [Self; 2] = [Self::HalfShutter, Self::Shutter];
+
+    /// Returns the Sony control code.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::HalfShutter => 0xD2C1,
+            Self::Shutter => 0xD2C2,
+        }
+    }
+}
 
 /// Properties that may be written. Each is a documented camera setting: names and
 /// meanings agree between libgphoto2 (`ptp.h`, `config.c`) and darkgrade
@@ -197,6 +222,7 @@ const WRITABLE: &[u16] = &[
     0xD211, // Aspect ratio
     0xD21C, // Biaxial Fine-Tuning A-B Direction (p. 454)
     0xD21E, // ISO
+    0xD222, // Where photos are saved over USB (also written by libgphoto2)
     0xD22C, // Focus area
     0xD231, // Live View Display Effect (p. 465)
     0xD23A, // Pixel Shift Shooting Number (p. 468)
