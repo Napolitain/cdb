@@ -3,21 +3,41 @@
 A command-line camera bridge, in the spirit of `adb`. It aims for complete support
 of the Sony A7R V (ILCE-7RM5) on top of a generic PTP core that other cameras can use.
 
-**Status:** early. Reading works on a Sony A7R V with firmware 4.00 over USB on macOS;
-other cameras, Linux and Windows are untested. Nothing can be changed on the camera yet.
+**Status:** early. Reading and changing settings works on a Sony A7R V with firmware
+4.00 over USB on macOS; other cameras, Linux and Windows are untested. Set the camera's
+USB Connection Mode to Remote Shooting (PC Remote) first.
 
 ```sh
-cdb devices              # connected cameras
-cdb info                 # model, firmware, protocol, capabilities
-cdb props [FILTER]       # every property the camera reports
-cdb props --unknown      # only those cdb has no name for
+cdb devices                          # connected cameras
+cdb info                             # model, firmware, protocol, capabilities
+
+cdb get [iso aperture ...]           # read settings
+cdb set iso=800 aperture=2.8         # change settings
+cdb explain iso                      # values it accepts, and whether it is locked
+cdb history                          # changes made by cdb
+cdb undo                             # reverse the last one
+
+cdb config save camera.toml          # settings as a file, made for git
+cdb config diff camera.toml          # how the camera differs from it
+cdb config apply camera.toml         # make the camera match it
+cdb preset save portrait iso aperture
+cdb preset apply portrait            # also: preset list, preset show
+
+cdb props [FILTER] [--unknown]       # every property the camera reports
 ```
 
-Add `--json` to any command, and `--device ID` to choose between cameras. Set the
-camera's USB Connection Mode to Remote Shooting (PC Remote) first.
+Commands that change the camera accept `--dry-run`. Most commands accept `--json`, and
+`--device ID` chooses between cameras. Presets and history live in `~/.cdb`, or in
+`$CDB_HOME`.
+
+Every change is read back from the camera before it is reported as done. A
+configuration holds the documented settings that can be changed at the time, so it is
+not a full backup of the camera: button assignments, for example, are not included. A
+value shown as `#5` has no documented meaning yet.
 
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
-  any PTP operation that is not on its allowlist (`src/safety.rs`).
+  any PTP operation, and any write to a property, that is not on its allowlists
+  (`src/safety.rs`).
 - **Platforms:** Linux, macOS and Windows, with macOS developed first.
 - **Transport:** USB first, Wi-Fi (PTP/IP) later.
 
@@ -25,9 +45,13 @@ See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit poli
 
 ```
 src/lib.rs      library
-src/safety.rs   allowlist of PTP operations
+src/safety.rs   allowlists of PTP operations and writable properties
 src/ptp.rs      generic PTP: datasets, containers, sessions
 src/sony.rs     Sony extension: handshake and properties
+src/settings.rs named settings: labels, planning and applying changes
+src/config.rs   configuration files
+src/history.rs  change history for undo
+src/fake.rs     simulated A7R V for tests
 src/usb.rs      USB transport
 src/cli.rs      command line
 src/main.rs     binary (keep it thin, excluded from coverage and mutation)

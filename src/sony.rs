@@ -202,6 +202,15 @@ pub struct Properties {
 }
 
 impl Properties {
+    /// Finds a property by code.
+    #[must_use]
+    pub fn get(&self, code: u16) -> Option<&Property> {
+        self.entries
+            .binary_search_by_key(&code, |property| property.code)
+            .ok()
+            .map(|index| &self.entries[index])
+    }
+
     /// Decodes the reply to `SDIO_GetAllExtDevicePropInfo`, keeping what was
     /// decoded before any problem.
     ///
@@ -239,5 +248,7 @@ impl Properties {
 /// # Errors
 /// Fails if the camera cannot be reached, refuses, or sends invalid data.
 pub fn properties<W: Wire>(session: &mut Session<W>) -> Result<Properties> {
-    Properties::decode(&session.read(0x9209, &[])?)
+    // First parameter: everything, not only changes. Second: include extended
+    // properties (0xE000 and up).
+    Properties::decode(&session.read(0x9209, &[0, 1])?)
 }

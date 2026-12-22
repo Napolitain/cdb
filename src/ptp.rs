@@ -2,7 +2,7 @@
 
 use std::{fmt, io};
 
-use crate::safety::Operation;
+use crate::safety::{Operation, WritableProperty};
 
 const HEADER_LEN: usize = 12;
 /// Upper bound for one in-memory reply; larger transfers will need streaming.
@@ -11,6 +11,9 @@ const COMMAND: u16 = 1;
 const DATA: u16 = 2;
 const RESPONSE: u16 = 3;
 const RESPONSE_OK: u16 = 0x2001;
+const SESSION_ALREADY_OPEN: u16 = 0x201E;
+/// Sony `SDIO_SetExtDevicePropValue`, reachable only through a [`WritableProperty`].
+const SET_PROPERTY: (u16, &str) = (0x9205, "Sony SDIO_SetExtDevicePropValue");
 
 /// Failure while talking to a camera.
 #[derive(Debug)]
@@ -83,7 +86,20 @@ impl<W: Wire> Session<W> {
             wire,
             next_transaction: 0,
         };
-        session.read(0x1002, &[1])?;
+        match session.read(0x1002, &[1]) {
+            // An earlier program ended without closing its session.
+            Err(Error::Refused {
+                code: SESSION_ALREADY_OPEN,
+                ..
+            }) => {
+                session.read(0x1003, &[])?;
+                session.next_transaction = 0;
+                session.read(0x1002, &[1])?;
+            }
+            result => {
+                result?;
+            }
+        }
         Ok(session)
     }
 
@@ -111,13 +127,38 @@ impl<W: Wire> Session<W> {
     pub fn read(&mut self, code: u16, parameters: &[u32]) -> Result<Vec<u8>> {
         let operation = Operation::try_from(code)
             .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, error)))?;
+        self.transact(operation.code(), operation.name(), parameters, None)
+    }
+
+    /// Writes the encoded `value` to a property.
+    ///
+    /// # Errors
+    /// Fails if the camera refuses or the connection fails.
+    pub fn set_property(&mut self, property: WritableProperty, value: &[u8]) -> Result<()> {
+        let (code, name) = SET_PROPERTY;
+        self.transact(code, name, &[u32::from(property.code())], Some(value))
+            .map(drop)
+    }
+
+    fn transact(
+        &mut self,
+        code: u16,
+        name: &'static str,
+        parameters: &[u32],
+        outgoing: Option<&[u8]>,
+    ) -> Result<Vec<u8>> {
         let transaction = self.next_transaction;
         self.next_transaction = transaction.wrapping_add(1);
+        let parameters: Vec<u8> = parameters.iter().flat_map(|p| p.to_le_bytes()).collect();
         self.wire
-            .send(&command(operation.code(), transaction, parameters))?;
+            .send(&container(COMMAND, code, transaction, &parameters))?;
+        if let Some(outgoing) = outgoing {
+            self.wire
+                .send(&container(DATA, code, transaction, outgoing))?;
+        }
 
         let mut data = Vec::new();
-        let mut reply = self.container(transaction)?;
+        let mut reply = self.receive(transaction)?;
         if reply.kind == DATA {
             if reply.code != code {
                 return Err(Error::Protocol(format!(
@@ -126,12 +167,12 @@ impl<W: Wire> Session<W> {
                 )));
             }
             data = reply.payload;
-            reply = self.container(transaction)?;
+            reply = self.receive(transaction)?;
         }
         match (reply.kind, reply.code) {
             (RESPONSE, RESPONSE_OK) => Ok(data),
             (RESPONSE, code) => Err(Error::Refused {
-                operation: operation.name(),
+                operation: name,
                 code,
             }),
             (kind, _) => Err(Error::Protocol(format!(
@@ -140,7 +181,7 @@ impl<W: Wire> Session<W> {
         }
     }
 
-    fn container(&mut self, transaction: u32) -> Result<Container> {
+    fn receive(&mut self, transaction: u32) -> Result<Container> {
         let mut header = [0; HEADER_LEN];
         self.wire.receive(&mut header)?;
         let mut fields = Reader::new(&header);
@@ -170,18 +211,14 @@ struct Container {
     payload: Vec<u8>,
 }
 
-fn command(code: u16, transaction: u32, parameters: &[u32]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(HEADER_LEN + 4 * parameters.len());
-    body.extend(COMMAND.to_le_bytes());
-    body.extend(code.to_le_bytes());
-    body.extend(transaction.to_le_bytes());
-    for parameter in parameters {
-        body.extend(parameter.to_le_bytes());
-    }
-    let length = u32::try_from(body.len() + 4).unwrap_or(u32::MAX);
-    let mut container = length.to_le_bytes().to_vec();
-    container.append(&mut body);
-    container
+fn container(kind: u16, code: u16, transaction: u32, payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(HEADER_LEN + payload.len()).unwrap_or(u32::MAX);
+    let mut bytes = length.to_le_bytes().to_vec();
+    bytes.extend(kind.to_le_bytes());
+    bytes.extend(code.to_le_bytes());
+    bytes.extend(transaction.to_le_bytes());
+    bytes.extend(payload);
+    bytes
 }
 
 /// Standard PTP device information.
@@ -258,6 +295,26 @@ impl fmt::Display for Value {
                 write!(f, "]")
             }
         }
+    }
+}
+
+impl Value {
+    /// Encodes the value as PTP data type `datatype`, or `None` if it does not fit.
+    #[must_use]
+    pub fn encode(&self, datatype: u16) -> Option<Vec<u8>> {
+        if !(0x0001..=0x000A).contains(&datatype) {
+            return None;
+        }
+        let size = 1 << ((datatype - 1) / 2);
+        let bytes = match self {
+            Self::Unsigned(value) => value.to_le_bytes(),
+            Self::Signed(value) => value.to_le_bytes(),
+            Self::Text(_) | Self::List(_) => return None,
+        };
+        let encoded = bytes[..size].to_vec();
+        // Decoding again reveals a value that was too large or of the wrong sign.
+        let same = Reader::new(&encoded).value(datatype).ok().as_ref() == Some(self);
+        same.then_some(encoded)
     }
 }
 

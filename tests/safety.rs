@@ -1,6 +1,6 @@
 //! The safety allowlist seen from outside the crate.
 
-use cdb::safety::{Forbidden, Operation};
+use cdb::safety::{Forbidden, ForbiddenProperty, Operation, WritableProperty};
 
 /// Reviewed separately from the implementation: extending the allowlist must
 /// also be a deliberate change here.
@@ -15,6 +15,26 @@ fn only_reviewed_operations_are_allowed() {
         .filter(|&code| Operation::try_from(code).is_ok())
         .collect();
     assert_eq!(allowed, REVIEWED);
+}
+
+/// Documented settings only, reviewed separately like [`REVIEWED`].
+const REVIEWED_WRITES: [u16; 35] = [
+    0x5005, 0x5007, 0x500A, 0x500B, 0x500C, 0x500E, 0x5010, 0x5013, 0xD0D2, 0xD0D9, 0xD0DA, 0xD0DB,
+    0xD0DF, 0xD0FA, 0xD157, 0xD158, 0xD159, 0xD1AF, 0xD1B8, 0xD203, 0xD20D, 0xD20F, 0xD211, 0xD21E,
+    0xD22C, 0xD23F, 0xD241, 0xD242, 0xD252, 0xD253, 0xD25A, 0xD25F, 0xD26A, 0xD286, 0xD288,
+];
+
+#[test]
+fn only_reviewed_properties_can_be_written() {
+    let allowed: Vec<u16> = (0..=u16::MAX)
+        .filter(|&code| WritableProperty::try_from(code).is_ok())
+        .collect();
+    assert_eq!(allowed, REVIEWED_WRITES);
+    assert_eq!(
+        WritableProperty::try_from(0xD150),
+        Err(ForbiddenProperty(0xD150))
+    );
+    assert!(ForbiddenProperty(0xD150).to_string().contains("0xd150"));
 }
 
 #[test]

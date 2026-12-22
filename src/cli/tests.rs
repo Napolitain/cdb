@@ -1,118 +1,85 @@
-use std::io;
+use std::{fs, path::Path};
 
 use clap::Parser;
 use serde_json::Value as Json;
 
 use super::{Cli, devices, query, select};
 use crate::{
-    ptp::{Result, Wire},
+    fake::FakeCamera,
+    ptp::{Result, Value},
+    sony::{Choices, Property},
     usb::Listing,
 };
 
-/// Camera that answers each operation with prepared data and records requests.
-#[derive(Default)]
-struct FakeCamera {
-    output: Vec<u8>,
-    position: usize,
-    properties: Vec<u8>,
-    refuse: Option<u16>,
-    requests: Vec<u16>,
-}
-
-impl FakeCamera {
-    fn container(&mut self, kind: u16, code: u16, id: [u8; 4], payload: &[u8]) {
-        let length = u32::try_from(payload.len() + 12).unwrap_or(u32::MAX);
-        self.output.extend(length.to_le_bytes());
-        self.output.extend(kind.to_le_bytes());
-        self.output.extend(code.to_le_bytes());
-        self.output.extend(id);
-        self.output.extend(payload);
-    }
-}
-
-impl Wire for &mut FakeCamera {
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let code = u16::from_le_bytes([bytes[6], bytes[7]]);
-        let id = [bytes[8], bytes[9], bytes[10], bytes[11]];
-        self.requests.push(code);
-        let data = match code {
-            0x1001 => Some(device_info()),
-            0x9201 => Some(vec![0; 8]),
-            0x9202 => Some(vec![
-                0x2C, 1, 1, 0, 0, 0, 0x1E, 0xD2, 1, 0, 0, 0, 0xC1, 0xD2,
-            ]),
-            0x9209 => Some(self.properties.clone()),
-            _ => None,
-        };
-        if self.refuse == Some(code) {
-            self.container(3, 0x2019, id, &[]);
-            return Ok(());
-        }
-        if let Some(data) = data {
-            self.container(2, code, id, &data);
-        }
-        self.container(3, 0x2001, id, &[]);
-        Ok(())
-    }
-
-    fn receive(&mut self, buffer: &mut [u8]) -> io::Result<()> {
-        let end = self.position + buffer.len();
-        let bytes = self
-            .output
-            .get(self.position..end)
-            .ok_or(io::ErrorKind::UnexpectedEof)?;
-        buffer.copy_from_slice(bytes);
-        self.position = end;
-        Ok(())
-    }
-}
-
-fn text(value: &str) -> Vec<u8> {
-    let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
-    let mut bytes = vec![u8::try_from(units.len()).unwrap_or(u8::MAX)];
-    bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    bytes
-}
-
-fn device_info() -> Vec<u8> {
-    let mut data = vec![0; 8];
-    data.push(0); // Empty extension description.
-    data.extend([0, 0]);
-    data.extend([1, 0, 0, 0, 0x01, 0x10]); // One operation.
-    data.extend([0; 16]); // Four empty lists.
-    for value in ["Sony", "ILCE-TEST", "4.00", "123"] {
-        data.extend(text(value));
-    }
-    data
-}
-
 /// ISO with two lists, a locked range, and an unnamed text property.
-fn sample_properties() -> Vec<u8> {
-    let mut data = vec![3, 0, 0, 0, 0, 0, 0, 0];
-    data.extend([0x1E, 0xD2, 6, 0, 1, 1]);
-    data.extend([0, 0, 0, 0, 100, 0, 0, 0, 2]);
-    data.extend([2, 0, 100, 0, 0, 0, 200, 0, 0, 0]);
-    data.extend([1, 0, 144, 1, 0, 0]);
-    data.extend([0x01, 0xD0, 3, 0, 1, 0]);
-    data.extend([0, 0, 0xFE, 0xFF, 1, 0xF6, 0xFF, 10, 0, 1, 0]);
-    data.extend([0x02, 0xD0, 0xFF, 0xFF, 0, 1, 0]);
-    data.extend(text("hé"));
-    data.push(0);
-    data
+fn camera() -> FakeCamera {
+    let property = |code, datatype, flags: [u8; 2], current: Value, choices| Property {
+        code,
+        datatype,
+        access_flag: flags[0],
+        enabled_flag: flags[1],
+        default: current.clone(),
+        current,
+        choices,
+    };
+    let unsigned = |values: &[u128]| values.iter().copied().map(Value::Unsigned).collect();
+    FakeCamera::new(vec![
+        property(
+            0xD21E,
+            6,
+            [1, 1],
+            Value::Unsigned(100),
+            Choices::List {
+                settable: unsigned(&[100, 200]),
+                reported: unsigned(&[400]),
+            },
+        ),
+        property(
+            0xD001,
+            3,
+            [1, 0],
+            Value::Signed(-2),
+            Choices::Range {
+                min: Value::Signed(-10),
+                max: Value::Signed(10),
+                step: Value::Signed(1),
+            },
+        ),
+        property(
+            0xD002,
+            0xFFFF,
+            [0, 1],
+            Value::Text("hé".to_owned()),
+            Choices::Unspecified,
+        ),
+    ])
 }
 
-fn run(camera: &mut FakeCamera, arguments: &[&str]) -> (String, Result<()>) {
+fn run_in(home: &Path, camera: &mut FakeCamera, arguments: &[&str]) -> (String, Result<()>) {
     let cli = Cli::parse_from([&["cdb"], arguments].concat());
     let mut out = Vec::new();
-    let result = query(camera, &cli, &mut out);
+    let result = query(camera, &cli, home, &mut out);
     (String::from_utf8_lossy(&out).into_owned(), result)
 }
 
-fn camera() -> FakeCamera {
-    FakeCamera {
-        properties: sample_properties(),
-        ..FakeCamera::default()
-    }
+/// Runs a command that must not touch the home directory.
+fn run(camera: &mut FakeCamera, arguments: &[&str]) -> (String, Result<()>) {
+    run_in(Path::new("/nonexistent"), camera, arguments)
+}
+
+/// Runs a command that needs no camera.
+fn run_offline(home: &Path, arguments: &[&str]) -> (String, Result<()>) {
+    let cli = Cli::parse_from([&["cdb"], arguments].concat());
+    let mut out = Vec::new();
+    let result = super::run(&cli, home, &mut out);
+    (String::from_utf8_lossy(&out).into_owned(), result)
+}
+
+fn error(result: Result<()>) -> String {
+    result
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default()
 }
 
 #[test]
@@ -120,7 +87,7 @@ fn info_reports_the_camera_and_closes_the_session() {
     let mut camera = camera();
     let (output, result) = run(&mut camera, &["info"]);
     assert!(result.is_ok());
-    assert!(output.contains("Sony ILCE-TEST"));
+    assert!(output.contains("Sony ILCE-7RM5"));
     assert!(output.contains("Sony PTP 3.00"));
     assert_eq!(
         camera.requests,
@@ -132,7 +99,7 @@ fn info_reports_the_camera_and_closes_the_session() {
 fn info_json_lists_codes() {
     let (output, _) = run(&mut camera(), &["info", "--json"]);
     let json: Json = serde_json::from_str(&output).unwrap_or_default();
-    assert_eq!(json["model"], "ILCE-TEST");
+    assert_eq!(json["model"], "ILCE-7RM5");
     assert_eq!(json["sony_properties"][0], "0xd21e");
     assert_eq!(json["sony_controls"][0], "0xd2c1");
 }
@@ -169,18 +136,18 @@ fn props_can_be_filtered() {
 #[test]
 fn truncated_properties_are_shown_and_reported() {
     let mut camera = camera();
-    camera.properties.truncate(50);
+    camera.truncate = 10;
     let (output, result) = run(&mut camera, &["props"]);
     assert!(output.contains("0xd21e"));
     let message = result.err().map(|error| error.to_string());
-    assert!(message.is_some_and(|message| message.contains("property 2 of 3")));
+    assert!(message.is_some_and(|message| message.contains("property 3 of 3")));
     assert_eq!(camera.requests.last(), Some(&0x1003));
 }
 
 #[test]
 fn refusal_names_the_operation_and_still_closes() {
     let mut camera = camera();
-    camera.refuse = Some(0x9209);
+    camera.refuse = Some((0x9209, 0x2019));
     let (_, result) = run(&mut camera, &["props"]);
     assert_eq!(
         result.err().map(|error| error.to_string()).as_deref(),
@@ -238,4 +205,192 @@ fn camera_is_selected_or_the_reason_explained() {
     explains(&both, None, &[], "several cameras");
     explains(&both, Some("9:9"), &[], "no camera with ID 9:9");
     explains(&both, Some("1:3"), &[], "only Sony");
+}
+
+#[test]
+fn settings_are_read_and_explained() {
+    let mut camera = FakeCamera::a7r5();
+    assert_eq!(run(&mut camera, &["get", "aperture"]).0, "2.8\n");
+    let (output, _) = run(&mut camera, &["get"]);
+    assert!(output.contains("iso                    auto\n"));
+    assert!(output.contains("shutter-speed          6s  (locked)\n"));
+    let (output, _) = run(&mut camera, &["get", "iso", "mode", "--json"]);
+    let json: Json = serde_json::from_str(&output).unwrap_or_default();
+    assert_eq!(json["mode"]["value"], "aperture-priority");
+    assert_eq!(json["iso"]["access"], "rw");
+
+    let (output, _) = run(&mut camera, &["explain", "shutter-speed"]);
+    assert!(output.contains("cannot be changed now"));
+    assert!(output.contains("  1/250\n"));
+    let (output, _) = run(&mut camera, &["explain", "color-temperature", "--json"]);
+    assert!(output.contains("2500 to 9900 in steps of 100"));
+    assert!(error(run(&mut camera, &["get", "nope"]).1).contains("unknown setting"));
+    assert!(camera.writes.is_empty());
+}
+
+#[test]
+fn dry_run_writes_nothing() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    let (output, result) = run_in(home.path(), &mut camera, &["set", "iso=800", "--dry-run"]);
+    assert!(result.is_ok());
+    assert_eq!(output, "iso: auto -> 800\n");
+    assert!(camera.writes.is_empty());
+    assert_eq!(fs::read_dir(home.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn changes_can_be_undone_one_command_at_a_time() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    let before = camera.properties.clone();
+    for arguments in [
+        ["set", "iso=800", "aperture=4"],
+        ["set", "iso=1600", "drive=continuous-low"],
+    ] {
+        assert!(run_in(home.path(), &mut camera, &arguments).1.is_ok());
+    }
+    let (history, _) = run_offline(home.path(), &["history"]);
+    assert!(history.starts_with("1 back:\n  drive: single -> continuous-low\n  iso: 800 -> 1600"));
+    assert!(
+        run_offline(home.path(), &["history", "--json"])
+            .0
+            .contains("TEST-SERIAL")
+    );
+
+    let (output, _) = run_in(home.path(), &mut camera, &["undo"]);
+    assert!(output.contains("iso: 1600 -> 800"));
+    assert!(run_in(home.path(), &mut camera, &["undo"]).1.is_ok());
+    assert_eq!(camera.properties, before);
+    let (_, result) = run_in(home.path(), &mut camera, &["undo"]);
+    assert!(error(result).contains("nothing to undo"));
+    Ok(())
+}
+
+#[test]
+fn failed_undo_is_kept_for_later() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    assert!(
+        run_in(home.path(), &mut camera, &["set", "iso=800", "aperture=4"])
+            .1
+            .is_ok()
+    );
+    camera.property(0x5007).enabled_flag = 0;
+    let (output, result) = run_in(home.path(), &mut camera, &["undo"]);
+    assert!(output.contains("aperture: 4 -> 2.8 FAILED: locked"));
+    assert!(error(result).contains("1 settings were not changed"));
+    let (history, _) = run_offline(home.path(), &["history"]);
+    assert_eq!(history, "1 back:\n  aperture: 2.8 -> 4\n");
+    Ok(())
+}
+
+#[test]
+fn changes_before_a_lost_connection_are_recorded() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    camera.disconnect_after = Some(3);
+    let (_, result) = run_in(home.path(), &mut camera, &["set", "iso=800", "aperture=4"]);
+    assert!(result.is_err());
+    let (history, _) = run_offline(home.path(), &["history"]);
+    assert_eq!(history, "1 back:\n  aperture: 2.8 -> 4\n");
+    Ok(())
+}
+
+#[test]
+fn configuration_round_trips_through_a_file() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let file = home.path().join("camera.toml");
+    let name = file.to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0x500E).enabled_flag = 1;
+    let run = |camera: &mut FakeCamera, arguments: &[&str]| run_in(home.path(), camera, arguments);
+
+    assert!(run(&mut camera, &["config", "save", &name]).1.is_ok());
+    let saved = fs::read_to_string(&file)?;
+    assert!(saved.starts_with("camera = \"ILCE-7RM5\"\n\n[settings]\n"));
+    assert!(saved.contains("iso = \"auto\"\n"));
+    assert!(
+        !saved.contains("shutter-speed"),
+        "locked values are not saved"
+    );
+    assert_eq!(
+        run(&mut camera, &["config", "diff", &name]).0,
+        "nothing to change\n"
+    );
+
+    assert!(!saved.contains("\nmode"), "the dial decides the mode");
+    assert!(!saved.contains("live-view-quality"));
+
+    fs::write(&file, saved.replace("iso = \"auto\"", "iso = 800"))?;
+    assert_eq!(
+        run(&mut camera, &["config", "diff", &name]).0,
+        "iso: auto -> 800\n"
+    );
+    assert!(camera.writes.is_empty());
+    assert!(run(&mut camera, &["config", "apply", &name]).1.is_ok());
+    assert_eq!(camera.property(0xD21E).current, Value::Unsigned(800));
+
+    fs::write(&file, saved.replace("ILCE-7RM5", "ILCE-1"))?;
+    let (_, result) = run(&mut camera, &["config", "apply", &name]);
+    assert!(error(result).contains("is for ILCE-1"));
+    fs::write(&file, "my notes")?;
+    assert!(run(&mut camera, &["config", "save", &name]).1.is_err());
+    assert_eq!(fs::read_to_string(&file)?, "my notes");
+    Ok(())
+}
+
+#[test]
+fn presets_hold_only_the_chosen_settings() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    let run = |camera: &mut FakeCamera, arguments: &[&str]| run_in(home.path(), camera, arguments);
+    assert_eq!(run_offline(home.path(), &["preset", "list"]).0, "");
+    assert!(
+        run(
+            &mut camera,
+            &["preset", "save", "portrait", "iso", "aperture"]
+        )
+        .1
+        .is_ok()
+    );
+    assert_eq!(
+        run_offline(home.path(), &["preset", "list"]).0,
+        "portrait\n"
+    );
+    let (shown, _) = run_offline(home.path(), &["preset", "show", "portrait"]);
+    assert_eq!(
+        shown,
+        "camera = \"ILCE-7RM5\"\n\n[settings]\naperture = \"2.8\"\niso = \"auto\"\n"
+    );
+    assert!(
+        run(&mut camera, &["set", "iso=800", "drive=continuous-low"])
+            .1
+            .is_ok()
+    );
+    let (output, _) = run(&mut camera, &["preset", "apply", "portrait"]);
+    assert_eq!(output, "iso: 800 -> auto\n");
+
+    let rejected = |camera: &mut FakeCamera, arguments: &[&str]| error(run(camera, arguments).1);
+    assert!(rejected(&mut camera, &["preset", "save", "portrait"]).contains("--replace"));
+    assert!(rejected(&mut camera, &["preset", "save", "../x"]).contains("only letters"));
+    assert!(rejected(&mut camera, &["preset", "save", "x", "shutter-speed"]).contains("right now"));
+    assert!(rejected(&mut camera, &["preset", "save", "x", "nope"]).contains("unknown setting"));
+    Ok(())
+}
+
+#[test]
+fn a_session_left_open_is_recovered() {
+    let mut camera = FakeCamera::a7r5();
+    camera.session_open = true;
+    assert_eq!(run(&mut camera, &["get", "iso"]).0, "auto\n");
+    assert_eq!(camera.requests[..3], [0x1002, 0x1003, 0x1002]);
+}
+
+#[test]
+fn assignments_need_a_name_and_a_value() {
+    for text in ["iso", "=800", "iso="] {
+        assert!(Cli::try_parse_from(["cdb", "set", text]).is_err(), "{text}");
+    }
 }

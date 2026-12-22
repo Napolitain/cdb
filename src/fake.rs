@@ -1,0 +1,234 @@
+//! Simulated Sony camera for tests.
+//!
+//! It speaks the real wire format and, with [`FakeCamera::a7r5`], starts from the
+//! properties of a real A7R V (text values blanked). Tests can lock settings, make
+//! one setting affect another, or make the camera misbehave.
+
+use std::io;
+
+use crate::{
+    ptp::{Reader, Value, Wire},
+    sony::{Choices, Properties, Property},
+};
+
+const A7R5: &[u8] = include_bytes!("../tests/fixtures/ilce-7rm5-4.00.bin");
+const GENERAL_ERROR: u16 = 0x2002;
+
+/// Reaction to a property being written.
+type Rule = fn(&mut FakeCamera, u16);
+
+/// A camera held entirely in memory.
+#[derive(Default)]
+pub struct FakeCamera {
+    /// Current properties.
+    pub properties: Vec<Property>,
+    /// Operation codes received, in order.
+    pub requests: Vec<u16>,
+    /// Properties written, in order.
+    pub writes: Vec<(u16, Value)>,
+    /// Operation to refuse, with its response code.
+    pub refuse: Option<(u16, u16)>,
+    /// Property whose writes are accepted but ignored.
+    pub ignore: Option<u16>,
+    /// Bytes to cut from the end of the property list.
+    pub truncate: usize,
+    /// Lose the connection after this many property writes.
+    pub disconnect_after: Option<usize>,
+    /// Side effects of writes.
+    pub rules: Vec<Rule>,
+    /// Whether a previous program left its session open.
+    pub session_open: bool,
+    output: Vec<u8>,
+    position: usize,
+    pending: Option<(u16, [u8; 4], u16)>,
+}
+
+impl FakeCamera {
+    /// A camera in the state captured from a real A7R V.
+    pub fn a7r5() -> Self {
+        Self::new(Properties::decode(A7R5).map_or_else(|_| Vec::new(), |list| list.entries))
+    }
+
+    /// A camera with only these properties.
+    pub fn new(properties: Vec<Property>) -> Self {
+        Self {
+            properties,
+            ..Self::default()
+        }
+    }
+
+    /// Finds a property that must exist.
+    pub fn property(&mut self, code: u16) -> &mut Property {
+        let index = self.properties.iter().position(|p| p.code == code);
+        let index = index.unwrap_or_else(|| panic!("fake camera has no property {code:#06x}"));
+        &mut self.properties[index]
+    }
+
+    fn list(&self) -> Vec<u8> {
+        let mut data = u32::try_from(self.properties.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes()
+            .to_vec();
+        data.extend([0; 4]);
+        for property in &self.properties {
+            encode(property, &mut data);
+        }
+        data.truncate(data.len().saturating_sub(self.truncate));
+        data
+    }
+
+    fn reply(&mut self, code: u16, id: [u8; 4], data: Option<&[u8]>, response: u16) {
+        if let Some(data) = data {
+            self.container(2, code, id, data);
+        }
+        self.container(3, response, id, &[]);
+    }
+
+    fn container(&mut self, kind: u16, code: u16, id: [u8; 4], payload: &[u8]) {
+        let length = u32::try_from(payload.len() + 12).unwrap_or(u32::MAX);
+        self.output.extend(length.to_le_bytes());
+        self.output.extend(kind.to_le_bytes());
+        self.output.extend(code.to_le_bytes());
+        self.output.extend(id);
+        self.output.extend(payload);
+    }
+
+    fn command(&mut self, code: u16, id: [u8; 4], parameters: &[u8]) {
+        self.requests.push(code);
+        let refused = self.refuse.filter(|(refused, _)| *refused == code);
+        if code == 0x9205 {
+            let property = u16::from_le_bytes([parameters[0], parameters[1]]);
+            self.pending = Some((code, id, property));
+            return;
+        }
+        if let Some((_, response)) = refused {
+            self.reply(code, id, None, response);
+            return;
+        }
+        match code {
+            0x1001 => self.reply(code, id, Some(&device_info()), 0x2001),
+            0x1002 if self.session_open => self.reply(code, id, None, 0x201E),
+            0x1003 => {
+                self.session_open = false;
+                self.reply(code, id, None, 0x2001);
+            }
+            0x9201 => self.reply(code, id, Some(&[0; 8]), 0x2001),
+            0x9202 => {
+                let info = [0x2C, 1, 1, 0, 0, 0, 0x1E, 0xD2, 1, 0, 0, 0, 0xC1, 0xD2];
+                self.reply(code, id, Some(&info), 0x2001);
+            }
+            0x9209 => {
+                let list = self.list();
+                self.reply(code, id, Some(&list), 0x2001);
+            }
+            _ => self.reply(code, id, None, 0x2001),
+        }
+    }
+
+    /// Accepts a write only if a real camera would: writable, and a listed value.
+    fn write(&mut self, code: u16, payload: &[u8]) -> u16 {
+        if let Some((0x9205, response)) = self.refuse {
+            return response;
+        }
+        let ignored = self.ignore == Some(code);
+        let property = self.property(code);
+        let Ok(value) = Reader::new(payload).value(property.datatype) else {
+            return GENERAL_ERROR;
+        };
+        let listed = match &property.choices {
+            Choices::List { settable, .. } => settable.contains(&value),
+            Choices::Range { .. } | Choices::Unspecified => true,
+        };
+        if property.enabled_flag != 1 || !listed {
+            return GENERAL_ERROR;
+        }
+        if !ignored {
+            property.current = value.clone();
+        }
+        self.writes.push((code, value));
+        for rule in self.rules.clone() {
+            rule(self, code);
+        }
+        0x2001
+    }
+}
+
+impl Wire for &mut FakeCamera {
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self
+            .disconnect_after
+            .is_some_and(|limit| self.writes.len() >= limit)
+        {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let kind = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let code = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let id = [bytes[8], bytes[9], bytes[10], bytes[11]];
+        if kind == 1 {
+            self.command(code, id, &bytes[12..]);
+        } else if let Some((code, id, property)) = self.pending.take() {
+            let response = self.write(property, &bytes[12..]);
+            self.reply(code, id, None, response);
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, buffer: &mut [u8]) -> io::Result<()> {
+        let end = self.position + buffer.len();
+        let bytes = self
+            .output
+            .get(self.position..end)
+            .ok_or(io::ErrorKind::UnexpectedEof)?;
+        buffer.copy_from_slice(bytes);
+        self.position = end;
+        Ok(())
+    }
+}
+
+fn encode(property: &Property, data: &mut Vec<u8>) {
+    let datatype = property.datatype;
+    let value = |value: &Value| match value {
+        Value::Text(content) => text(content),
+        value => value.encode(datatype).unwrap_or_default(),
+    };
+    data.extend(property.code.to_le_bytes());
+    data.extend(datatype.to_le_bytes());
+    data.extend([property.access_flag, property.enabled_flag]);
+    data.extend(value(&property.default));
+    data.extend(value(&property.current));
+    match &property.choices {
+        Choices::Unspecified => data.push(0),
+        Choices::Range { min, max, step } => {
+            data.push(1);
+            data.extend([min, max, step].into_iter().flat_map(value));
+        }
+        Choices::List { settable, reported } => {
+            data.push(2);
+            for list in [settable, reported] {
+                let count = u16::try_from(list.len()).unwrap_or(u16::MAX);
+                data.extend(count.to_le_bytes());
+                data.extend(list.iter().flat_map(value));
+            }
+        }
+    }
+}
+
+fn text(value: &str) -> Vec<u8> {
+    if value.is_empty() {
+        return vec![0];
+    }
+    let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    let mut bytes = vec![u8::try_from(units.len()).unwrap_or(u8::MAX)];
+    bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+    bytes
+}
+
+fn device_info() -> Vec<u8> {
+    let mut data = vec![0; 11]; // Versions, empty description, functional mode.
+    data.extend([1, 0, 0, 0, 0x01, 0x10]); // One operation.
+    data.extend([0; 16]); // Four empty lists.
+    for value in ["Sony", "ILCE-7RM5", "4.00", "TEST-SERIAL"] {
+        data.extend(text(value));
+    }
+    data
+}

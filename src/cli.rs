@@ -1,7 +1,9 @@
 //! Command-line interface.
 
 use std::{
+    env, fs,
     io::{self, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -9,8 +11,11 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{Value as Json, json};
 
 use crate::{
+    config::Config,
+    history::History,
     ptp::{DeviceInfo, Error, Result, Session, Value, Wire},
-    sony::{self, Capabilities, Choices, Properties, Property},
+    settings::{self, Change, Outcome, SETTINGS, Setting},
+    sony::{self, Access, Capabilities, Choices, Properties, Property},
     usb::{self, Listing},
 };
 
@@ -36,8 +41,96 @@ enum Command {
     Devices,
     /// Show the camera's model, firmware and capabilities
     Info,
+    /// Show settings: all of them, or only the named ones
+    Get {
+        /// Setting names, such as `iso`
+        names: Vec<String>,
+    },
+    /// Change settings, such as `cdb set iso=800 aperture=2.8`
+    Set {
+        /// Settings and their new values
+        #[arg(required = true, value_name = "NAME=VALUE", value_parser = assignment)]
+        assignments: Vec<(String, String)>,
+        /// Only show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show the values a setting accepts
+    Explain {
+        /// Setting name, such as `iso`
+        name: String,
+    },
+    /// Save, compare and apply the camera's settings as a file
+    #[command(subcommand)]
+    Config(ConfigCommand),
+    /// Keep named groups of settings
+    #[command(subcommand)]
+    Preset(PresetCommand),
+    /// Show the changes made by cdb
+    History,
+    /// Reverse the last change made by cdb
+    Undo {
+        /// Only show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Show every property the camera reports
     Props(PropsArgs),
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Write the camera's current settings to a file
+    Save {
+        #[arg(default_value = "camera.toml")]
+        file: PathBuf,
+    },
+    /// Show how the camera differs from a file
+    Diff {
+        #[arg(default_value = "camera.toml")]
+        file: PathBuf,
+    },
+    /// Change the camera to match a file
+    Apply {
+        #[arg(default_value = "camera.toml")]
+        file: PathBuf,
+        /// Only show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PresetCommand {
+    /// Save the named settings, or all of them, as a preset
+    Save {
+        name: String,
+        /// Settings to include, such as `iso aperture`
+        settings: Vec<String>,
+        /// Overwrite an existing preset
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Change the camera to match a preset
+    Apply {
+        name: String,
+        /// Only show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List presets
+    List,
+    /// Print a preset
+    Show { name: String },
+}
+
+fn assignment(text: &str) -> std::result::Result<(String, String), String> {
+    match text.split_once('=') {
+        Some((name, value)) if !name.is_empty() && !value.is_empty() => {
+            Ok((name.trim().to_owned(), value.trim().to_owned()))
+        }
+        _ => Err("expected NAME=VALUE, such as iso=800".to_owned()),
+    }
 }
 
 #[derive(Debug, Args)]
@@ -53,7 +146,7 @@ struct PropsArgs {
 #[must_use]
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(&cli, &mut io::stdout().lock()) {
+    match home().and_then(|home| run(&cli, &home, &mut io::stdout().lock())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
@@ -63,7 +156,24 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn run(cli: &Cli, out: &mut impl Write) -> Result<()> {
+/// Directory for presets and history: `$CDB_HOME`, or `.cdb` in the home directory.
+fn home() -> Result<PathBuf> {
+    env::var_os("CDB_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(env::home_dir()?.join(".cdb")))
+        .ok_or_else(|| failure("cannot find the home directory; set CDB_HOME"))
+}
+
+fn run(cli: &Cli, home: &Path, out: &mut impl Write) -> Result<()> {
+    match &cli.command {
+        Command::History => return show_history(home, cli.json, out),
+        Command::Preset(PresetCommand::List) => return list_presets(home, out),
+        Command::Preset(PresetCommand::Show { name }) => {
+            write!(out, "{}", load(&preset_path(home, name)?)?.render())?;
+            return Ok(());
+        }
+        _ => {}
+    }
     let cameras = usb::cameras()?;
     let listings: Vec<Listing> = cameras.iter().map(usb::Camera::listing).collect();
     if matches!(cli.command, Command::Devices) {
@@ -79,7 +189,7 @@ fn run(cli: &Cli, out: &mut impl Write) -> Result<()> {
              On Linux, check your udev permissions."
         ))
     })?;
-    query(connection, cli, out)
+    query(connection, cli, home, out)
 }
 
 fn failure(message: &str) -> Error {
@@ -141,21 +251,362 @@ fn devices(cameras: &[Listing], as_json: bool, out: &mut impl Write) -> Result<(
     Ok(())
 }
 
-fn query<W: Wire>(wire: W, cli: &Cli, out: &mut impl Write) -> Result<()> {
+fn query<W: Wire>(wire: W, cli: &Cli, home: &Path, out: &mut impl Write) -> Result<()> {
     let mut session = Session::open(wire)?;
-    let result = answer(&mut session, cli, out);
+    let result = answer(&mut session, cli, home, out);
     // Close even after a failure, but report the first error.
     let closed = session.close();
     result.and(closed)
 }
 
-fn answer<W: Wire>(session: &mut Session<W>, cli: &Cli, out: &mut impl Write) -> Result<()> {
+fn answer<W: Wire>(
+    session: &mut Session<W>,
+    cli: &Cli,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<()> {
     let info = session.device_info()?;
     let capabilities = sony::connect(session)?;
-    match &cli.command {
-        Command::Props(args) => props(&sony::properties(session)?, args, cli.json, out),
-        Command::Info | Command::Devices => show_info(&info, &capabilities, cli.json, out),
+    if matches!(cli.command, Command::Info) {
+        return show_info(&info, &capabilities, cli.json, out);
     }
+    let properties = sony::properties(session)?;
+    let mut editor = Editor {
+        session,
+        info: &info,
+        properties: &properties,
+        history: History::new(home),
+        as_json: cli.json,
+    };
+    match &cli.command {
+        Command::Props(args) => props(&properties, args, cli.json, out),
+        Command::Get { names } => get(&properties, names, cli.json, out),
+        Command::Explain { name } => explain(&properties, name, cli.json, out),
+        Command::Set {
+            assignments,
+            dry_run,
+        } => editor.change(assignments, *dry_run, out),
+        Command::Undo { dry_run } => editor.undo(*dry_run, out),
+        Command::Config(ConfigCommand::Save { file }) => {
+            if file.exists() {
+                load(file)?; // Refuse to overwrite anything but a configuration.
+            }
+            editor.save(&[], file, out)
+        }
+        Command::Config(ConfigCommand::Diff { file }) => editor.match_file(file, true, out),
+        Command::Config(ConfigCommand::Apply { file, dry_run }) => {
+            editor.match_file(file, *dry_run, out)
+        }
+        Command::Preset(PresetCommand::Save {
+            name,
+            settings,
+            replace,
+        }) => {
+            let path = preset_path(home, name)?;
+            if path.exists() && !replace {
+                return Err(failure(&format!(
+                    "preset \"{name}\" exists; use --replace to overwrite it"
+                )));
+            }
+            editor.save(settings, &path, out)
+        }
+        Command::Preset(PresetCommand::Apply { name, dry_run }) => {
+            editor.match_file(&preset_path(home, name)?, *dry_run, out)
+        }
+        // Handled before a camera is needed.
+        Command::Devices
+        | Command::Info
+        | Command::History
+        | Command::Preset(PresetCommand::List | PresetCommand::Show { .. }) => Ok(()),
+    }
+}
+
+/// Commands that compare or change settings on an open camera.
+struct Editor<'a, W> {
+    session: &'a mut Session<W>,
+    info: &'a DeviceInfo,
+    properties: &'a Properties,
+    history: History,
+    as_json: bool,
+}
+
+impl<W: Wire> Editor<'_, W> {
+    fn change(
+        &mut self,
+        wanted: &[(String, String)],
+        dry_run: bool,
+        out: &mut impl Write,
+    ) -> Result<()> {
+        let outcome = self.apply(wanted, dry_run, out)?;
+        self.history.record(&self.info.serial, &outcome.applied)?;
+        finish(&outcome)
+    }
+
+    /// Applies what differs and reports it. Records nothing, except when the
+    /// connection fails halfway, because then the changes would be forgotten.
+    fn apply(
+        &mut self,
+        wanted: &[(String, String)],
+        dry_run: bool,
+        out: &mut impl Write,
+    ) -> Result<Outcome> {
+        let changes = settings::plan(self.properties, wanted).map_err(|error| failure(&error))?;
+        let mut outcome = Outcome::default();
+        if dry_run || changes.is_empty() {
+            self.report(&changes, &outcome, out)?;
+            return Ok(outcome);
+        }
+        if let Err(error) = settings::apply(self.session, &changes, &mut outcome) {
+            self.history.record(&self.info.serial, &outcome.applied)?;
+            self.report(&outcome.applied, &outcome, out)?;
+            return Err(error);
+        }
+        self.report(&outcome.applied, &outcome, out)?;
+        Ok(outcome)
+    }
+
+    fn report(&self, changes: &[Change], outcome: &Outcome, out: &mut impl Write) -> Result<()> {
+        if self.as_json {
+            let failed = outcome.failed.iter().map(|failed| {
+                let mut json = change_json(&failed.change);
+                json["reason"] = Json::from(failed.reason.as_str());
+                json
+            });
+            return print_json(
+                &json!({
+                    "changes": changes.iter().map(change_json).collect::<Json>(),
+                    "failed": failed.collect::<Json>(),
+                }),
+                out,
+            );
+        }
+        for Change { name, from, to } in changes {
+            writeln!(out, "{name}: {from} -> {to}")?;
+        }
+        for failed in &outcome.failed {
+            let Change { name, from, to } = &failed.change;
+            writeln!(out, "{name}: {from} -> {to} FAILED: {}", failed.reason)?;
+        }
+        if changes.is_empty() && outcome.failed.is_empty() {
+            writeln!(out, "nothing to change")?;
+        }
+        Ok(())
+    }
+
+    fn undo(&mut self, dry_run: bool, out: &mut impl Write) -> Result<()> {
+        let mut entries = self.history.entries()?;
+        let index = entries
+            .iter()
+            .rposition(|entry| entry.serial == self.info.serial)
+            .ok_or_else(|| failure("nothing to undo for this camera"))?;
+        let wanted: Vec<_> = entries[index]
+            .changes
+            .iter()
+            .map(|change| (change.name.clone(), change.from.clone()))
+            .collect();
+        let outcome = self.apply(&wanted, dry_run, out)?;
+        if dry_run {
+            return Ok(());
+        }
+        // Keep what could not be undone, so it can be tried again.
+        entries[index]
+            .changes
+            .retain(|change| outcome.failed.iter().any(|f| f.change.name == change.name));
+        if entries[index].changes.is_empty() {
+            entries.remove(index);
+        }
+        self.history.replace(&entries)?;
+        finish(&outcome)
+    }
+
+    fn save(&self, only: &[String], path: &Path, out: &mut impl Write) -> Result<()> {
+        let config = Config::capture(&self.info.model, self.properties, only)?;
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory)?;
+        }
+        fs::write(path, config.render())?;
+        writeln!(
+            out,
+            "saved {} settings to {}",
+            config.settings.len(),
+            path.display()
+        )?;
+        Ok(())
+    }
+
+    fn match_file(&mut self, path: &Path, dry_run: bool, out: &mut impl Write) -> Result<()> {
+        let config = load(path)?;
+        if config.camera != self.info.model {
+            return Err(failure(&format!(
+                "{} is for {}, but this camera is {}",
+                path.display(),
+                config.camera,
+                self.info.model
+            )));
+        }
+        self.change(&config.settings, dry_run, out)
+    }
+}
+
+fn finish(outcome: &Outcome) -> Result<()> {
+    match outcome.failed.len() {
+        0 => Ok(()),
+        count => Err(failure(&format!("{count} settings were not changed"))),
+    }
+}
+
+fn change_json(change: &Change) -> Json {
+    json!({"name": change.name, "from": change.from, "to": change.to})
+}
+
+fn load(path: &Path) -> Result<Config> {
+    fs::read_to_string(path)
+        .and_then(|text| Config::parse(&text))
+        .map_err(|error| failure(&format!("{}: {error}", path.display())))
+}
+
+fn preset_path(home: &Path, name: &str) -> Result<PathBuf> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || !name.chars().all(valid) {
+        return Err(failure(
+            "a preset name may contain only letters, digits, - and _",
+        ));
+    }
+    Ok(home.join("presets").join(format!("{name}.toml")))
+}
+
+fn list_presets(home: &Path, out: &mut impl Write) -> Result<()> {
+    let directory = match fs::read_dir(home.join("presets")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        directory => directory?,
+    };
+    let mut names = Vec::new();
+    for entry in directory {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "toml")
+        {
+            names.extend(path.file_stem().map(|n| n.to_string_lossy().into_owned()));
+        }
+    }
+    names.sort();
+    for name in names {
+        writeln!(out, "{name}")?;
+    }
+    Ok(())
+}
+
+fn show_history(home: &Path, as_json: bool, out: &mut impl Write) -> Result<()> {
+    let entries = History::new(home).entries()?;
+    if as_json {
+        let entries = entries.iter().map(|entry| {
+            let changes: Json = entry.changes.iter().map(change_json).collect();
+            json!({"time": entry.time, "serial": entry.serial, "changes": changes})
+        });
+        return print_json(&entries.collect(), out);
+    }
+    for (index, entry) in entries.iter().rev().enumerate() {
+        writeln!(out, "{} back:", index + 1)?;
+        for Change { name, from, to } in &entry.changes {
+            writeln!(out, "  {name}: {from} -> {to}")?;
+        }
+    }
+    Ok(())
+}
+
+/// Finds a setting and its property on this camera.
+fn lookup<'a>(properties: &'a Properties, name: &str) -> Result<(&'static Setting, &'a Property)> {
+    let setting = settings::find(name).ok_or_else(|| {
+        failure(&format!(
+            "unknown setting \"{name}\"; `cdb get` lists the known ones"
+        ))
+    })?;
+    let property = properties
+        .get(setting.code)
+        .ok_or_else(|| failure(&format!("this camera has no setting \"{name}\"")))?;
+    Ok((setting, property))
+}
+
+fn get(
+    properties: &Properties,
+    names: &[String],
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let found: Vec<_> = if names.is_empty() {
+        SETTINGS
+            .iter()
+            .filter_map(|setting| Some((setting, properties.get(setting.code)?)))
+            .collect()
+    } else {
+        names
+            .iter()
+            .map(|name| lookup(properties, name))
+            .collect::<Result<_>>()?
+    };
+    if as_json {
+        let map: serde_json::Map<_, _> = found
+            .iter()
+            .map(|(setting, property)| {
+                let value = setting.format(&property.current);
+                let json = json!({"value": value, "access": property.access().label()});
+                (setting.name.to_owned(), json)
+            })
+            .collect();
+        return print_json(&Json::from(map), out);
+    }
+    if let [(setting, property)] = found[..] {
+        writeln!(out, "{}", setting.format(&property.current))?;
+        return Ok(());
+    }
+    for (setting, property) in found {
+        let note = if property.access() == Access::Writable {
+            ""
+        } else {
+            "  (locked)"
+        };
+        writeln!(
+            out,
+            "{:<22} {}{note}",
+            setting.name,
+            setting.format(&property.current)
+        )?;
+    }
+    Ok(())
+}
+
+fn explain(properties: &Properties, name: &str, as_json: bool, out: &mut impl Write) -> Result<()> {
+    let (setting, property) = lookup(properties, name)?;
+    let value = setting.format(&property.current);
+    let choices = setting.choices(property);
+    if as_json {
+        return print_json(
+            &json!({
+                "name": setting.name,
+                "code": format!("{:#06x}", setting.code),
+                "value": value,
+                "access": property.access().label(),
+                "choices": choices,
+            }),
+            out,
+        );
+    }
+    writeln!(
+        out,
+        "{} is {value} (property {:#06x})",
+        setting.name, setting.code
+    )?;
+    if property.access() != Access::Writable {
+        writeln!(
+            out,
+            "It cannot be changed now: the camera's mode or another setting locks it."
+        )?;
+    }
+    for choice in choices {
+        writeln!(out, "  {choice}")?;
+    }
+    Ok(())
 }
 
 fn show_info(

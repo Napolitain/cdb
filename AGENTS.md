@@ -16,8 +16,13 @@ These rules are absolute and override every feature request in this repository:
 - Every PTP operation goes through the allowlist in `src/safety.rs`, including raw
   commands. Do not add a bypass flag. Extend the list only with a cited source for
   what the operation does, and update `tests/safety.rs` in the same commit.
-- Before adding property writes, add an equivalent allowlist for property codes:
-  a generic "set property" operation is not safe merely because its opcode is known.
+- Property writes go through `safety::WritableProperty`, which lists only documented
+  settings. Extend it under the same rules. Never write a value the camera does not
+  currently list as accepted.
+- Test every change on the simulated camera (`src/fake.rs`) first. On a real camera,
+  take a `cdb props --json` snapshot, change only documented settings, undo them, and
+  compare snapshots. Never delete files from its cards.
+- Do not commit data from a real camera before removing serial numbers and text values.
 
 ## Platform Policy
 
