@@ -47,6 +47,9 @@ value shown as `#9` has no documented meaning yet.
 computer. The camera's own default while connected can be the computer only. With
 autofocus, the camera takes no photo until it finds focus.
 
+`shoot --with mode=manual shutter-speed=10s` uses settings for those photos only, and
+then puts everything back. This also works for the mode, whatever the dial says.
+
 With [Claude Code](https://claude.com/claude-code) and `uv`, `/camera-check` in this
 repository runs a guided check of the camera and lens for faults and dirt.
 

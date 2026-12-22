@@ -1,4 +1,4 @@
-use super::{Kind, Outcome, SETTINGS, Setting, apply, find, plan};
+use super::{Kind, Outcome, SETTINGS, Setting, apply, during, find, plan};
 use crate::{
     fake::FakeCamera,
     ptp::{Result, Session, Value},
@@ -323,4 +323,126 @@ fn ranges_accept_their_own_units_and_signs() {
             ("monitor-brightness", "must be -2 to 2 in steps of 1"),
         ]
     );
+}
+
+/// Lets the computer choose the mode only while it has control, as an A7R V does.
+fn dial_decides_the_mode(camera: &mut FakeCamera) {
+    camera.property(0x500E).current = Value::Unsigned(0x0002_0003);
+    camera.rules.push(|camera, code| {
+        for locked in [0x500E, 0xD20D] {
+            let choices = &mut camera.property(locked).choices;
+            if let crate::sony::Choices::List { settable, reported } = choices {
+                settable.clone_from(reported);
+            }
+        }
+        let computer = camera.property(0xD25A).current == Value::Unsigned(1);
+        let mode = camera.property(0x500E);
+        mode.enabled_flag = if computer { 1 } else { 2 };
+        if !computer {
+            mode.current = Value::Unsigned(0x0002_0003);
+        }
+        let manual = mode.current == Value::Unsigned(1);
+        camera.property(0xD20D).enabled_flag = if manual { 1 } else { 2 };
+        if code == 0x500E {
+            camera.property(0x5007).current = Value::Unsigned(if manual { 1100 } else { 280 });
+        }
+    });
+}
+
+const MANUAL: [(&str, &str); 3] = [
+    ("shutter-speed", "1/125"),
+    ("mode", "manual"),
+    ("iso", "100"),
+];
+
+#[test]
+fn temporary_settings_hold_during_the_action_and_are_put_back() {
+    for succeed in [true, false] {
+        let mut camera = FakeCamera::a7r5();
+        dial_decides_the_mode(&mut camera);
+        let before: Vec<_> = [0x500E, 0x5007, 0xD21E, 0xD25A, 0xD20D]
+            .map(|code| camera.property(code).current.clone())
+            .into();
+        let result = Session::open(&mut camera).and_then(|mut session| {
+            during(&mut session, &wanted(&MANUAL), |session| {
+                let now = sony::properties(session)?;
+                let raw = |code| now.get(code).map(|property| property.current.clone());
+                assert_eq!(raw(0x500E), Some(Value::Unsigned(1)));
+                assert_eq!(raw(0xD20D), Some(Value::Unsigned(0x0001_007D)));
+                assert_eq!(raw(0xD21E), Some(Value::Unsigned(100)));
+                if succeed {
+                    Ok(())
+                } else {
+                    Err(crate::ptp::Error::Protocol("no photo".into()))
+                }
+            })
+        });
+        assert_eq!(result.is_ok(), succeed, "{result:?}");
+        let after: Vec<_> = [0x500E, 0x5007, 0xD21E, 0xD25A, 0xD20D]
+            .map(|code| camera.property(code).current.clone())
+            .into();
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn nothing_is_done_if_a_temporary_setting_fails() {
+    let mut camera = FakeCamera::a7r5();
+    dial_decides_the_mode(&mut camera);
+    let iso = camera.property(0xD21E).current.clone();
+    let result = Session::open(&mut camera).and_then(|mut session| {
+        let pairs = [("mode", "manual"), ("iso", "100"), ("shutter-speed", "1/3")];
+        let pairs = [&pairs[..], &[("aperture", "1.1")]].concat();
+        during(&mut session, &wanted(&pairs), |_| -> Result<()> {
+            panic!("must not run");
+        })
+    });
+    let error = result.err().map(|error| error.to_string());
+    assert!(error.is_some_and(|error| error.contains("cannot set aperture=1.1")));
+    assert_eq!(camera.property(0xD21E).current, iso);
+    assert_eq!(
+        camera.property(0x500E).current,
+        Value::Unsigned(0x0002_0003)
+    );
+}
+
+#[test]
+fn a_setting_that_cannot_be_put_back_is_reported() {
+    let mut camera = FakeCamera::a7r5();
+    let result = Session::open(&mut camera)
+        .and_then(|mut session| during(&mut session, &wanted(&[("iso", "100")]), |_| Ok(())));
+    assert!(result.is_ok(), "{result:?}");
+    camera.rules.push(|camera, code| {
+        if code == 0xD21E {
+            camera.property(0xD21E).current = Value::Unsigned(100);
+        }
+    });
+    let result = Session::open(&mut camera)
+        .and_then(|mut session| during(&mut session, &wanted(&[("iso", "100")]), |_| Ok(())));
+    let error = result.err().map(|error| error.to_string());
+    assert!(error.is_some_and(|error| error.contains("some settings may not be back")));
+}
+
+#[test]
+fn a_dropped_change_is_sent_again() {
+    let mut camera = FakeCamera::a7r5();
+    camera.rules.push(|camera, code| {
+        let sent = camera.writes.iter().filter(|(c, _)| *c == code).count();
+        if code == 0xD21E && sent == 1 {
+            camera.property(code).current = Value::Unsigned(640);
+        }
+    });
+    let (outcome, _) = change(&mut camera, &[("iso", "800")]);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(camera.property(0xD21E).current, Value::Unsigned(800));
+}
+
+#[test]
+fn a_setting_that_unlocks_late_is_waited_for() {
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0xD21E).enabled_flag = 2;
+    // The camera unlocks it by itself, some property listings later.
+    camera.unlock = Some((0xD21E, 8));
+    let (outcome, _) = change(&mut camera, &[("iso", "800")]);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
 }

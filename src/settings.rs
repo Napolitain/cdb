@@ -9,9 +9,11 @@ use crate::{
 };
 
 mod table;
+mod temporary;
 mod values;
 
 pub use table::SETTINGS;
+pub use temporary::during;
 use values::Labels;
 
 /// Decides whether the camera or the computer controls the settings.
@@ -20,6 +22,9 @@ const COMPUTER: u8 = 1;
 /// How often and how long to wait for the camera to report a change.
 const CHECKS: u32 = 40;
 const CHECK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 50 });
+/// How many more times to try locked settings. An A7R V takes about 0.1 seconds to
+/// unlock the shutter speed after a mode change.
+const UNLOCK_CHECKS: u32 = 10;
 
 /// How a setting's raw value is presented.
 #[derive(Debug, Clone, Copy)]
@@ -379,6 +384,7 @@ fn apply_all<W: Wire>(
     outcome: &mut Outcome,
 ) -> Result<()> {
     let mut pending: Vec<&Change> = changes.iter().collect();
+    let mut patience = UNLOCK_CHECKS;
     loop {
         let mut locked = Vec::new();
         let before = pending.len();
@@ -393,8 +399,12 @@ fn apply_all<W: Wire>(
             }
         }
         pending = locked;
-        if pending.is_empty() || pending.len() == before {
+        if pending.is_empty() || patience == 0 {
             break;
+        }
+        if pending.len() == before {
+            patience -= 1;
+            thread::sleep(CHECK_INTERVAL);
         }
     }
     outcome
@@ -428,19 +438,21 @@ fn attempt<W: Wire>(session: &mut Session<W>, change: &Change) -> Result<Attempt
     let Some(bytes) = value.encode(property.datatype) else {
         return Ok(Attempt::Rejected("cannot encode this value".to_owned()));
     };
-    match write_raw(session, setting.code, &bytes) {
-        Err(error @ crate::ptp::Error::Refused { .. }) => {
-            return Ok(Attempt::Rejected(error.to_string()));
+    // The camera can drop a change that comes too soon after another one.
+    for _ in 0..2 {
+        match write_raw(session, setting.code, &bytes) {
+            Err(error @ crate::ptp::Error::Refused { .. }) => {
+                return Ok(Attempt::Rejected(error.to_string()));
+            }
+            result => result?,
         }
-        result => result?,
+        if await_value(session, setting.code, &value)? {
+            return Ok(Attempt::Applied);
+        }
     }
-    if await_value(session, setting.code, &value)? {
-        Ok(Attempt::Applied)
-    } else {
-        Ok(Attempt::Rejected(
-            "the camera accepted the change but did not make it".to_owned(),
-        ))
-    }
+    Ok(Attempt::Rejected(
+        "the camera accepted the change but did not make it".to_owned(),
+    ))
 }
 
 /// Moves changes that a later change has undone from applied to failed.

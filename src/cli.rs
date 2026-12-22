@@ -106,6 +106,9 @@ enum Command {
         /// Seconds from one press to the next
         #[arg(long, default_value_t = 0)]
         every: u64,
+        /// Settings for these photos only, such as mode=manual, put back afterwards
+        #[arg(long = "with", value_name = "NAME=VALUE", num_args = 1.., value_parser = assignment)]
+        with: Vec<(String, String)>,
     },
     /// Copy photos to the computer as they are taken, until Ctrl-C
     Tether {
@@ -373,10 +376,17 @@ fn answer<W: Wire>(
             directory,
             count,
             every,
+            with,
         } => {
             editor.prepare_photos(directory, out)?;
             let every = Duration::from_secs(*every);
-            shoot(editor.session, directory, *count, every, cli.json, out)
+            let mut take =
+                |session: &mut Session<W>| shoot(session, directory, *count, every, cli.json, out);
+            if with.is_empty() {
+                take(editor.session)
+            } else {
+                settings::during(editor.session, with, take)
+            }
         }
         Command::Tether { directory, seconds } => {
             editor.prepare_photos(directory, out)?;

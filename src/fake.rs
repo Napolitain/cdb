@@ -49,6 +49,8 @@ pub struct FakeCamera {
     pub photos: VecDeque<(String, Vec<u8>)>,
     /// Property listings during which new photos are not ready yet.
     pub developing: usize,
+    /// Property that unlocks after a number of property listings.
+    pub unlock: Option<(u16, usize)>,
     /// Buttons moved, with 2 for down and 1 for up.
     pub controls: Vec<(u16, u16)>,
     /// Button movement to refuse.
@@ -136,6 +138,13 @@ impl FakeCamera {
             }
             0x9209 => {
                 self.announce_photos();
+                if let Some((code, left)) = &mut self.unlock {
+                    *left = left.saturating_sub(1);
+                    let (code, ready) = (*code, *left == 0);
+                    if ready {
+                        self.property(code).enabled_flag = 1;
+                    }
+                }
                 let list = self.list();
                 self.reply(code, id, Some(&list), 0x2001);
                 for (code, value) in self.script.pop_front().unwrap_or_default() {
