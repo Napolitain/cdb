@@ -71,7 +71,8 @@ fn values_read_as_on_the_camera() {
         ("drive", 0x0004_C237, "#311863"),
         ("drive", 0x0004_8037, "#294967"),
         ("color-temperature", 5600, "5600"),
-        ("file-format", 5, "#5"),
+        ("file-format", 5, "heif"),
+        ("file-format", 9, "#9"),
     ];
     for (name, raw, expected) in cases {
         let label = find(name).map(|setting| setting.format(&Value::Unsigned(raw)));

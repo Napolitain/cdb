@@ -5,8 +5,10 @@ pub mod config;
 #[cfg(test)]
 mod fake;
 pub mod history;
+pub mod learn;
 pub mod ptp;
 pub mod safety;
 pub mod settings;
 pub mod sony;
 pub mod usb;
+pub mod watch;

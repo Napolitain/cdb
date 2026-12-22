@@ -2,9 +2,12 @@
 
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, BufRead, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
 };
 
 use clap::{Args, Parser, Subcommand};
@@ -13,13 +16,18 @@ use serde_json::{Value as Json, json};
 use crate::{
     config::Config,
     history::History,
+    learn::{self, Learned},
     ptp::{DeviceInfo, Error, Result, Session, Value, Wire},
     settings::{self, Change, Outcome, SETTINGS, Setting},
     sony::{self, Access, Capabilities, Choices, Properties, Property},
     usb::{self, Listing},
+    watch::{self, Event},
 };
 
 const SONY_VENDOR: u16 = 0x054C;
+const WATCH_INTERVAL: Duration = Duration::from_millis(200);
+/// Set by Ctrl-C, so that `watch` can close its session properly.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// Camera bridge. Never modifies firmware.
 #[derive(Debug, Parser)]
@@ -76,6 +84,16 @@ enum Command {
     },
     /// Show every property the camera reports
     Props(PropsArgs),
+    /// Print properties as they change, until Ctrl-C
+    Watch {
+        /// Only properties whose name or code contains this text
+        filter: Option<String>,
+        /// Stop after this many seconds
+        #[arg(long)]
+        seconds: Option<u64>,
+    },
+    /// Name unknown properties by changing settings on the camera
+    Learn,
 }
 
 #[derive(Debug, Subcommand)]
@@ -146,7 +164,20 @@ struct PropsArgs {
 #[must_use]
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    match home().and_then(|home| run(&cli, &home, &mut io::stdout().lock())) {
+    if matches!(cli.command, Command::Watch { .. })
+        && let Err(error) = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
+    {
+        eprintln!("cdb: cannot handle Ctrl-C: {error}");
+    }
+    let result = home().and_then(|home| {
+        run(
+            &cli,
+            &home,
+            &mut io::stdin().lock(),
+            &mut io::stdout().lock(),
+        )
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
@@ -164,7 +195,7 @@ fn home() -> Result<PathBuf> {
         .ok_or_else(|| failure("cannot find the home directory; set CDB_HOME"))
 }
 
-fn run(cli: &Cli, home: &Path, out: &mut impl Write) -> Result<()> {
+fn run(cli: &Cli, home: &Path, input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     match &cli.command {
         Command::History => return show_history(home, cli.json, out),
         Command::Preset(PresetCommand::List) => return list_presets(home, out),
@@ -189,7 +220,7 @@ fn run(cli: &Cli, home: &Path, out: &mut impl Write) -> Result<()> {
              On Linux, check your udev permissions."
         ))
     })?;
-    query(connection, cli, home, out)
+    query(connection, cli, home, input, out)
 }
 
 fn failure(message: &str) -> Error {
@@ -251,9 +282,15 @@ fn devices(cameras: &[Listing], as_json: bool, out: &mut impl Write) -> Result<(
     Ok(())
 }
 
-fn query<W: Wire>(wire: W, cli: &Cli, home: &Path, out: &mut impl Write) -> Result<()> {
+fn query<W: Wire>(
+    wire: W,
+    cli: &Cli,
+    home: &Path,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
     let mut session = Session::open(wire)?;
-    let result = answer(&mut session, cli, home, out);
+    let result = answer(&mut session, cli, home, input, out);
     // Close even after a failure, but report the first error.
     let closed = session.close();
     result.and(closed)
@@ -263,12 +300,20 @@ fn answer<W: Wire>(
     session: &mut Session<W>,
     cli: &Cli,
     home: &Path,
+    input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<()> {
     let info = session.device_info()?;
     let capabilities = sony::connect(session)?;
-    if matches!(cli.command, Command::Info) {
-        return show_info(&info, &capabilities, cli.json, out);
+    let learned = Learned::load(home)?;
+    match &cli.command {
+        Command::Info => return show_info(&info, &capabilities, cli.json, out),
+        Command::Watch { filter, seconds } => {
+            let limit = seconds.map(Duration::from_secs);
+            return watch(session, &learned, filter.as_deref(), limit, cli.json, out);
+        }
+        Command::Learn => return learn::run(session, learned, input, out),
+        _ => {}
     }
     let properties = sony::properties(session)?;
     let mut editor = Editor {
@@ -279,7 +324,7 @@ fn answer<W: Wire>(
         as_json: cli.json,
     };
     match &cli.command {
-        Command::Props(args) => props(&properties, args, cli.json, out),
+        Command::Props(args) => props(&properties, &learned, args, cli.json, out),
         Command::Get { names } => get(&properties, names, cli.json, out),
         Command::Explain { name } => explain(&properties, name, cli.json, out),
         Command::Set {
@@ -316,6 +361,8 @@ fn answer<W: Wire>(
         // Handled before a camera is needed.
         Command::Devices
         | Command::Info
+        | Command::Watch { .. }
+        | Command::Learn
         | Command::History
         | Command::Preset(PresetCommand::List | PresetCommand::Show { .. }) => Ok(()),
     }
@@ -650,8 +697,69 @@ fn show_info(
     Ok(())
 }
 
+/// Prints changes until the limit, Ctrl-C or an error.
+fn watch<W: Wire>(
+    session: &mut Session<W>,
+    learned: &Learned,
+    filter: Option<&str>,
+    limit: Option<Duration>,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut before = sony::properties(session)?;
+    while !INTERRUPTED.load(Ordering::Relaxed) {
+        let after = sony::properties(session)?;
+        for event in watch::compare(&before, &after) {
+            let name = learned.name(event.code);
+            if contains(event.code, name, filter) {
+                show_event(&event, name, learned, as_json, out)?;
+            }
+        }
+        out.flush()?;
+        before = after;
+        if limit.is_some_and(|limit| start.elapsed() >= limit) {
+            break;
+        }
+        thread::sleep(WATCH_INTERVAL);
+    }
+    Ok(())
+}
+
+fn show_event(
+    event: &Event,
+    name: Option<&str>,
+    learned: &Learned,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let from = learned.describe(event.code, &event.from);
+    let to = learned.describe(event.code, &event.to);
+    if as_json {
+        let json = json!({
+            "code": format!("{:#06x}", event.code),
+            "name": name,
+            "from": from,
+            "to": to,
+            "access": event.access.label(),
+        });
+        writeln!(out, "{json}")?;
+        return Ok(());
+    }
+    write!(out, "{:#06x}  {:<30}", event.code, name.unwrap_or("?"))?;
+    if event.from != event.to {
+        write!(out, "  {from} -> {to}")?;
+    }
+    if event.access != event.access_before {
+        write!(out, "  now {}", event.access.label())?;
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
 fn props(
     properties: &Properties,
+    learned: &Learned,
     args: &PropsArgs,
     as_json: bool,
     out: &mut impl Write,
@@ -659,11 +767,14 @@ fn props(
     let shown: Vec<&Property> = properties
         .entries
         .iter()
-        .filter(|property| matches(property, args))
+        .filter(|property| matches(property, learned, args))
         .collect();
     if as_json {
         print_json(
-            &shown.iter().map(|property| to_json(property)).collect(),
+            &shown
+                .iter()
+                .map(|property| to_json(property, learned))
+                .collect(),
             out,
         )?;
     } else {
@@ -673,7 +784,7 @@ fn props(
                 "{:#06x}  {:<6}  {:<34}  {}{}",
                 property.code,
                 property.access().label(),
-                property.name().unwrap_or("?"),
+                learned.name(property.code).unwrap_or("?"),
                 property.current,
                 summary(&property.choices)
             )?;
@@ -681,7 +792,7 @@ fn props(
         let named = properties
             .entries
             .iter()
-            .filter(|property| property.name().is_some())
+            .filter(|property| learned.name(property.code).is_some())
             .count();
         let total = properties.entries.len();
         writeln!(
@@ -696,14 +807,14 @@ fn props(
     })
 }
 
-fn matches(property: &Property, args: &PropsArgs) -> bool {
-    let name = property.name();
-    let text = format!("{:#06x} {}", property.code, name.unwrap_or_default()).to_lowercase();
-    let wanted = args
-        .filter
-        .as_ref()
-        .is_none_or(|filter| text.contains(&filter.to_lowercase()));
-    wanted && !(args.unknown && name.is_some())
+fn matches(property: &Property, learned: &Learned, args: &PropsArgs) -> bool {
+    let name = learned.name(property.code);
+    contains(property.code, name, args.filter.as_deref()) && !(args.unknown && name.is_some())
+}
+
+fn contains(code: u16, name: Option<&str>, filter: Option<&str>) -> bool {
+    let text = format!("{code:#06x} {}", name.unwrap_or_default()).to_lowercase();
+    filter.is_none_or(|filter| text.contains(&filter.to_lowercase()))
 }
 
 fn summary(choices: &Choices) -> String {
@@ -714,7 +825,7 @@ fn summary(choices: &Choices) -> String {
     }
 }
 
-fn to_json(property: &Property) -> Json {
+fn to_json(property: &Property, learned: &Learned) -> Json {
     let list = |values: &[Value]| values.iter().map(value_json).collect::<Json>();
     let choices = match &property.choices {
         Choices::Unspecified => Json::Null,
@@ -727,7 +838,7 @@ fn to_json(property: &Property) -> Json {
     };
     json!({
         "code": format!("{:#06x}", property.code),
-        "name": property.name(),
+        "name": learned.name(property.code),
         "datatype": format!("{:#06x}", property.datatype),
         "access": property.access().label(),
         "access_flag": property.access_flag,

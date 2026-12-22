@@ -125,13 +125,13 @@ pub struct Property {
     pub choices: Choices,
 }
 
-impl Property {
-    /// Name of the property, if known.
-    #[must_use]
-    pub fn name(&self) -> Option<&'static str> {
-        names::property(self.code)
-    }
+/// Documented name of property `code`, if known.
+#[must_use]
+pub fn property_name(code: u16) -> Option<&'static str> {
+    names::property(code)
+}
 
+impl Property {
     /// Whether the property can be changed at the moment.
     #[must_use]
     pub const fn access(&self) -> Access {

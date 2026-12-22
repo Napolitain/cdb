@@ -126,6 +126,12 @@ pub fn find(name: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.name == name)
 }
 
+/// Finds a setting by property code.
+#[must_use]
+pub fn by_code(code: u16) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|setting| setting.code == code)
+}
+
 impl Setting {
     /// Describes `value`. A value without a documented meaning becomes `#` and its
     /// number, which is also accepted as input.

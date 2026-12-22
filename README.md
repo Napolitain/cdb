@@ -24,6 +24,8 @@ cdb preset save portrait iso aperture
 cdb preset apply portrait            # also: preset list, preset show
 
 cdb props [FILTER] [--unknown]       # every property the camera reports
+cdb watch [FILTER]                   # print changes as they happen, until Ctrl-C
+cdb learn                            # name unknown properties, step by step
 ```
 
 Commands that change the camera accept `--dry-run`. Most commands accept `--json`, and
@@ -33,7 +35,11 @@ Commands that change the camera accept `--dry-run`. Most commands accept `--json
 Every change is read back from the camera before it is reported as done. A
 configuration holds the documented settings that can be changed at the time, so it is
 not a full backup of the camera: button assignments, for example, are not included. A
-value shown as `#5` has no documented meaning yet.
+value shown as `#9` has no documented meaning yet.
+
+`cdb learn` asks you to change a menu item on the camera, finds the property that moved,
+and keeps your name for it in `~/.cdb/learned.toml`. Learned names only affect what `props`
+and `watch` show. They never make a property writable.
 
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
   any PTP operation, and any write to a property, that is not on its allowlists
@@ -50,6 +56,8 @@ src/ptp.rs      generic PTP: datasets, containers, sessions
 src/sony.rs     Sony extension: handshake and properties
 src/settings.rs named settings: labels, planning and applying changes
 src/config.rs   configuration files
+src/watch.rs    detecting property changes
+src/learn.rs    naming unknown properties with the user
 src/history.rs  change history for undo
 src/fake.rs     simulated A7R V for tests
 src/usb.rs      USB transport

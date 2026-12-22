@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 use clap::Parser;
 use serde_json::Value as Json;
@@ -58,7 +58,7 @@ fn camera() -> FakeCamera {
 fn run_in(home: &Path, camera: &mut FakeCamera, arguments: &[&str]) -> (String, Result<()>) {
     let cli = Cli::parse_from([&["cdb"], arguments].concat());
     let mut out = Vec::new();
-    let result = query(camera, &cli, home, &mut out);
+    let result = query(camera, &cli, home, &mut io::empty(), &mut out);
     (String::from_utf8_lossy(&out).into_owned(), result)
 }
 
@@ -71,7 +71,7 @@ fn run(camera: &mut FakeCamera, arguments: &[&str]) -> (String, Result<()>) {
 fn run_offline(home: &Path, arguments: &[&str]) -> (String, Result<()>) {
     let cli = Cli::parse_from([&["cdb"], arguments].concat());
     let mut out = Vec::new();
-    let result = super::run(&cli, home, &mut out);
+    let result = super::run(&cli, home, &mut io::empty(), &mut out);
     (String::from_utf8_lossy(&out).into_owned(), result)
 }
 
@@ -393,4 +393,40 @@ fn assignments_need_a_name_and_a_value() {
     for text in ["iso", "=800", "iso="] {
         assert!(Cli::try_parse_from(["cdb", "set", text]).is_err(), "{text}");
     }
+}
+
+#[test]
+fn watch_prints_value_and_access_changes() {
+    let mut camera = FakeCamera::a7r5();
+    let change = |value| {
+        vec![
+            (0xD21E, Value::Unsigned(value)),
+            (0xD150, Value::Unsigned(1)),
+        ]
+    };
+    camera.script.push_back(change(800));
+    let (output, result) = run(&mut camera, &["watch", "--seconds", "0"]);
+    assert!(result.is_ok());
+    assert!(output.contains("0xd150  UsbPowerSupply") && output.contains("2 -> 1"));
+    assert!(output.contains("0xd21e  iso") && output.contains("auto -> 800"));
+
+    camera.script.push_back(change(100));
+    let (output, _) = run(&mut camera, &["watch", "iso", "--seconds", "0", "--json"]);
+    let json: Json = serde_json::from_str(&output).unwrap_or_default();
+    assert_eq!(json["to"], "100");
+    assert_eq!(camera.requests.last(), Some(&0x1003));
+}
+
+#[test]
+fn learned_names_appear_in_props() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let text = "[0xd150]\nname = \"usb-power\"\n\n[0xd150.values]\n";
+    fs::write(home.path().join("learned.toml"), text)?;
+    let (output, _) = run_in(
+        home.path(),
+        &mut FakeCamera::a7r5(),
+        &["props", "usb-power"],
+    );
+    assert!(output.contains("0xd150"));
+    Ok(())
 }

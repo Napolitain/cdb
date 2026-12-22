@@ -4,7 +4,7 @@
 //! properties of a real A7R V (text values blanked). Tests can lock settings, make
 //! one setting affect another, or make the camera misbehave.
 
-use std::io;
+use std::{collections::VecDeque, io};
 
 use crate::{
     ptp::{Reader, Value, Wire},
@@ -36,6 +36,8 @@ pub struct FakeCamera {
     pub disconnect_after: Option<usize>,
     /// Side effects of writes.
     pub rules: Vec<Rule>,
+    /// Values that change by themselves: one step after each property listing.
+    pub script: VecDeque<Vec<(u16, Value)>>,
     /// Whether a previous program left its session open.
     pub session_open: bool,
     output: Vec<u8>,
@@ -120,6 +122,9 @@ impl FakeCamera {
             0x9209 => {
                 let list = self.list();
                 self.reply(code, id, Some(&list), 0x2001);
+                for (code, value) in self.script.pop_front().unwrap_or_default() {
+                    self.property(code).current = value;
+                }
             }
             _ => self.reply(code, id, None, 0x2001),
         }

@@ -190,7 +190,15 @@ pub const DRIVE: Labels = &[
 
 pub const EYE: Labels = &[(0x1, "auto"), (0x2, "right-eye"), (0x3, "left-eye")];
 
-pub const FILE_FORMAT: Labels = &[(0x1, "raw"), (0x2, "raw+jpeg"), (0x3, "jpeg")];
+pub const FILE_FORMAT: Labels = &[
+    (0x1, "raw"),
+    (0x2, "raw+jpeg"),
+    (0x3, "jpeg"),
+    // Not in darkgrade. An A7R V set to HEIF reports 5 and offers 1, 4 and 5, where
+    // its menu offers RAW, RAW & HEIF and HEIF.
+    (0x4, "raw+heif"),
+    (0x5, "heif"),
+];
 
 pub const FLASH: Labels = &[
     (0x1, "auto"),
