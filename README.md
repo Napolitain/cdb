@@ -3,8 +3,8 @@
 A command-line camera bridge, in the spirit of `adb`. It aims for complete support
 of the Sony A7R V (ILCE-7RM5) on top of a generic PTP core that other cameras can use.
 
-**Status:** early. Reading works against a simulated camera; it has not yet been
-confirmed on a real one. Nothing can be changed on the camera yet.
+**Status:** early. Reading works on a Sony A7R V with firmware 4.00 over USB on macOS;
+other cameras, Linux and Windows are untested. Nothing can be changed on the camera yet.
 
 ```sh
 cdb devices              # connected cameras
