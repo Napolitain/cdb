@@ -161,6 +161,9 @@ Commit proptest regression cases so failures are replayed.
 Run `prek run --hook-stage manual cargo-mutants --all-files` for mutation testing
 when applicable; inspect survivors rather than relying only on coverage.
 
+After changing `.claude/skills/camera-check`, run its self-test, which needs no camera:
+`uv run .claude/skills/camera-check/scripts/check.py selftest`.
+
 ## Build Performance Guidance
 
 Retain the release profile's fat LTO, single codegen unit, strip and panic settings

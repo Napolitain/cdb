@@ -47,6 +47,9 @@ value shown as `#9` has no documented meaning yet.
 computer. The camera's own default while connected can be the computer only. With
 autofocus, the camera takes no photo until it finds focus.
 
+With [Claude Code](https://claude.com/claude-code) and `uv`, `/camera-check` in this
+repository runs a guided check of the camera and lens for faults and dirt.
+
 `cdb config export` copies the file that the camera's Save/Load Settings menu makes, in
 Sony's own format. It may contain personal data, so think before publishing it. cdb
 cannot load it back; use the camera's menu for that.
