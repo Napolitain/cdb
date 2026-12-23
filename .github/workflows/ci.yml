@@ -34,8 +34,16 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [macos-26, windows-2025]
+                include:
+                    - os: macos-26
+                      cpu: native
+                    # The compiler sees instructions there that this virtual machine cannot run.
+                    - os: windows-2025
+                      cpu: x86-64-v2
         runs-on: ${{ matrix.os }}
+        env:
+            # Replaces the flags in .cargo/config.toml.
+            RUSTFLAGS: -C target-cpu=${{ matrix.cpu }}
         steps:
             - uses: actions/checkout@v7.0.1
 
