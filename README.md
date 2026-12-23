@@ -54,7 +54,8 @@ With [Claude Code](https://claude.com/claude-code) and `uv`, `/camera-check` in 
 repository runs a guided check of the camera and lens for faults and dirt, such as a
 new lens or a dusty sensor. It takes and measures the photos, and says what to do. It also
 measures the sharpness of a lens and sensor together (MTF50) from a printed chart. The
-same chart measures an Android phone that saves RAW photos, through `adb`.
+same chart measures an Android phone that saves RAW photos, through `adb`,
+and puts both side by side: detail, distortion, dark corners, colour fringes and grain.
 
 `cdb config export` copies the file that the camera's Save/Load Settings menu makes, in
 Sony's own format. It may contain personal data, so think before publishing it. cdb
