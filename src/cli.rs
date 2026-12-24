@@ -109,6 +109,9 @@ enum Command {
         /// Settings for these photos only, such as mode=manual, put back afterwards
         #[arg(long = "with", value_name = "NAME=VALUE", num_args = 1.., value_parser = assignment)]
         with: Vec<(String, String)>,
+        /// Save nothing on the cards, for tests that can be repeated. A photo that fails to copy is lost
+        #[arg(long)]
+        only_computer: bool,
     },
     /// Copy photos to the computer as they are taken, until Ctrl-C
     Tether {
@@ -377,15 +380,25 @@ fn answer<W: Wire>(
             count,
             every,
             with,
+            only_computer,
         } => {
-            editor.prepare_photos(directory, out)?;
+            let mut with = with.clone();
+            if *only_computer {
+                if with.iter().any(|(name, _)| name == SAVE_TO) {
+                    return Err(failure("use either --only-computer or --with save-to"));
+                }
+                fs::create_dir_all(directory)?;
+                with.push((SAVE_TO.to_owned(), "computer".to_owned()));
+            } else {
+                editor.prepare_photos(directory, out)?;
+            }
             let every = Duration::from_secs(*every);
             let mut take =
                 |session: &mut Session<W>| shoot(session, directory, *count, every, cli.json, out);
             if with.is_empty() {
                 take(editor.session)
             } else {
-                settings::during(editor.session, with, take)
+                settings::during(editor.session, &with, take)
             }
         }
         Command::Tether { directory, seconds } => {
@@ -425,6 +438,9 @@ fn answer<W: Wire>(
         | Command::Preset(PresetCommand::List | PresetCommand::Show { .. }) => Ok(()),
     }
 }
+
+/// The setting for where photos go: the cards, the computer or both.
+const SAVE_TO: &str = "save-to";
 
 /// Commands that compare or change settings on an open camera.
 struct Editor<'a, W> {
@@ -502,8 +518,8 @@ impl<W: Wire> Editor<'_, W> {
     /// connection cannot lose one, and that the directory exists.
     fn prepare_photos(&mut self, directory: &Path, out: &mut impl Write) -> Result<()> {
         fs::create_dir_all(directory)?;
-        let both = [("save-to".to_owned(), "both".to_owned())];
-        if get_setting(self.properties, "save-to").as_deref() == Some("both") {
+        let both = [(SAVE_TO.to_owned(), "both".to_owned())];
+        if get_setting(self.properties, SAVE_TO).as_deref() == Some("both") {
             return Ok(());
         }
         self.change(&both, false, out)

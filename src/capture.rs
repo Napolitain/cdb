@@ -115,7 +115,8 @@ fn store(directory: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
         }
     };
     if let Err(error) = file.write_all(data).and_then(|()| file.sync_all()) {
-        // Do not leave half a photo behind. The camera's cards still have it.
+        // Do not leave half a photo behind. The camera's cards still have it,
+        // unless the person chose to save only to the computer.
         drop(fs::remove_file(&path));
         return Err(error);
     }

@@ -50,6 +50,7 @@ Add `--json` when a program reads the answer. Use `--device ID` with more than o
   that everything is as it was.
 - With autofocus the camera takes no photo until it finds focus. If `shoot` waits, that is
   the likely reason.
-- `shoot` saves photos on the cards and on the computer.
+- `shoot` saves photos on the cards and on the computer. Use `--only-computer` only for tests
+  that can be repeated, such as chart photos: a photo that fails to copy is then lost.
 - A value such as `#9` has no documented meaning. Do not set it.
 - At slow shutter speeds, use a tripod and leave the camera alone between photos.

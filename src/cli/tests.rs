@@ -496,6 +496,50 @@ fn shooting_first_makes_sure_the_cards_keep_every_photo() -> io::Result<()> {
 }
 
 #[test]
+fn only_the_computer_gets_photos_if_asked_and_the_setting_is_put_back() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let photos = home.path().join("new");
+    let directory = photos.to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0xD222).current = Value::Unsigned(0x11);
+    camera.exposures = vec![vec![("A.HIF".to_owned(), vec![1; 10])]].into();
+    let arguments = ["shoot", &directory, "--only-computer"];
+    let (_, result) = run_in(home.path(), &mut camera, &arguments);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(fs::read_dir(&photos)?.count(), 1);
+    let saved_to: Vec<_> = camera
+        .writes
+        .iter()
+        .filter(|(code, _)| *code == 0xD222)
+        .map(|(_, value)| value.clone())
+        .collect();
+    assert_eq!(saved_to, [Value::Unsigned(0x1), Value::Unsigned(0x11)]);
+    Ok(())
+}
+
+#[test]
+fn nothing_is_shot_if_the_place_for_photos_is_unclear_or_refused() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0xD222).current = Value::Unsigned(0x11);
+    let twice = [
+        "shoot",
+        &directory,
+        "--only-computer",
+        "--with",
+        "save-to=both",
+    ];
+    let (_, result) = run_in(home.path(), &mut camera, &twice);
+    assert!(error(result).contains("either"));
+    camera.ignore = Some(0xD222);
+    let once = ["shoot", &directory, "--only-computer"];
+    assert!(run_in(home.path(), &mut camera, &once).1.is_err());
+    assert!(camera.controls.is_empty());
+    Ok(())
+}
+
+#[test]
 fn nothing_is_shot_if_the_cards_would_not_keep_it() -> io::Result<()> {
     let home = tempfile::tempdir()?;
     let directory = home.path().to_string_lossy().into_owned();
