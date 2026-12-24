@@ -50,6 +50,24 @@ routine work; keep dependency upgrades intentional and include the relevant lock
 files. Clarify consequential library choices or missing constraints with the user
 before adopting them.
 
+## Gotcha: Measuring Code Exists Twice
+
+Some measuring code of this repository also exists in [realdetail](https://github.com/Napolitain/realdetail), in `src/realdetail/`.
+This is on purpose, but a bug fixed in one is still there in the other. When you change one of
+these files, look at its counterpart, and make the same fix there or say why it does not apply:
+
+| cdb | realdetail | What |
+|---|---|---|
+| `sharpness.py` | `sharpness.py` | edges, MTF50 |
+| `chart.py` | `chart.py` | drawing and finding the chart |
+| `phone.py`, `check.py` | `raw.py` | reading RAW files and EXIF |
+| `analysis.py`, `extras.py` | `faults.py` | fringes, distortion, dark corners |
+| `analysis.py` | `quality.py` | noise |
+
+The copies are not identical: realdetail has types, more paper sizes and the outdoor board. Port
+the fix by hand instead of copying the file, and run the checks of both repositories. Name the
+commit of the other repository in the commit message.
+
 ## Verification Policy
 
 Use the repository's existing build, lint and test commands. Add meaningful
