@@ -62,11 +62,15 @@ these files, look at its counterpart, and make the same fix there or say why it 
 | `chart.py` | `chart.py` | drawing and finding the chart |
 | `phone.py`, `check.py` | `raw.py` | reading RAW files and EXIF |
 | `analysis.py`, `extras.py` | `faults.py` | fringes, distortion, dark corners |
-| `analysis.py` | `quality.py` | noise |
 
 The copies are not identical: realdetail has types, more paper sizes and the outdoor board. Port
 the fix by hand instead of copying the file, and run the checks of both repositories. Name the
 commit of the other repository in the commit message.
+
+A test in realdetail, `tests/test_same_as_cdb.py`, measures the same made-up photos with both
+copies. It uses the version of cdb in its submodule: after a fix here, push it, run
+`git submodule update --remote cdb` in realdetail, and run its tests. realdetail depends on cdb,
+so cdb must never depend on realdetail.
 
 ## Verification Policy
 
