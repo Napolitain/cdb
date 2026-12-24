@@ -56,6 +56,10 @@ new lens or a dusty sensor. It takes and measures the photos, and says what to d
 measures the sharpness of a lens and sensor together (MTF50) from a printed chart. The
 same chart measures an Android phone that saves RAW photos, through `adb`,
 and puts both side by side: detail, distortion, dark corners, colour fringes and grain.
+A second skill, `/cdb`, explains to Claude how to use the camera with cdb.
+
+Lab-style comparisons of several cameras, with zoom steps, finished photos and a website,
+live in [realdetail](https://github.com/Napolitain/realdetail).
 
 `cdb config export` copies the file that the camera's Save/Load Settings menu makes, in
 Sony's own format. It may contain personal data, so think before publishing it. cdb

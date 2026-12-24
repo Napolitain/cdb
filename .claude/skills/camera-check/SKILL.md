@@ -1,6 +1,6 @@
 ---
 name: camera-check
-description: Measures how sharp a lens and camera are together (MTF50 from slanted edges), and tests a connected Sony camera and lens for faults and dirt - soft or misaligned lenses, soft photos, missed focus, sensor dust, stuck or dead pixels, light leaks, banding, dark corners, shutter, dials, memory cards and visible damage. Use when the user wants to assess, measure or compare sharpness, asks why photos are soft or blurry or which aperture is sharpest, bought a new or used lens, asks whether to clean the sensor, or wants to test, check, inspect or diagnose their camera, lens or sensor. Also measures the sharpness of an Android phone's lenses over adb, with the same chart, and compares cameras side by side.
+description: Measures how sharp a lens and camera are together (MTF50 from slanted edges), and tests a connected Sony camera and lens for faults and dirt - soft or misaligned lenses, soft photos, missed focus, sensor dust, stuck or dead pixels, light leaks, banding, dark corners, shutter, dials, memory cards and visible damage. Use when the user wants to assess, measure or compare sharpness, asks why photos are soft or blurry or which aperture is sharpest, bought a new or used lens, asks whether to clean the sensor, or wants to test, check, inspect or diagnose their camera, lens or sensor. Also measures the sharpness of an Android phone's lenses over adb, with the same chart, and puts two cameras side by side. For comparing several cameras from finished photos, use realdetail instead.
 ---
 
 # Camera check
@@ -140,33 +140,9 @@ Unplug the phone before using the Sony camera.
 as two lenses. Both must be finished first. For a fair result, photograph the same wall
 in the same light, one right after the other, at the same equivalent focal length.
 
-For more than two cameras, or phones whose app crops or processes, put all photos in one
-folder for each camera, with a folder inside for each series, such as `raw` and `heif`,
-and run `CHECK photos FOLDER`. It measures every photo in the same way, whatever took it,
-and writes `report.html`, a page with charts and close-ups, `report.md` and
-`all-values.csv`. Photos it has measured are remembered in `.measured` folders, so adding
-a camera is quick. `names.json` in FOLDER gives cameras their names, real lenses and order,
-and lists those still to come; `notes.md` holds remarks for the page. The start of
-`scripts/cameras.py` describes both. Set `"changes lenses": true` for a camera with
-interchangeable lenses: each lens that its files name then gets its own line.
-
-The page has a zoom slider. Every camera is always shown: a phone without a photo at that
-zoom has its closest wider photo cropped, and a real zoom lens is estimated from the photos
-on both sides, and cropped only beyond its longest zoom. Say which values are estimated or
-cropped when you give them. Of several finished photos near a zoom, the one with the most real
-detail is used. In ultra-wide finished photos only real detail can be measured. It can lay two cameras over each other with a line to drag, shows
-close-ups of the four outer sheets from the closest photo that has all five, and tells how
-much of the detail that good eyes can see reaches a phone, a 4K screen and prints. It also
-explains real detail with its formula, and sets it against edge sharpness for every photo.
-
-The report has: MTF50, MTF50P, MTF10, texture, overshoot,
-grain, fringes, distortion and dark corners, and also whole contrast curves, how fine the
-detail is that was really printed, how much texture the software keeps, halos, false
-colours, blotches, differences between directions and sides, and RAW against finished.
-"Real detail up to" is the most honest number: noise, sharpening and invented detail do
-not raise it. Always take two series at each focal length:
-RAW, which shows lens and sensor, and HEIF, or JPEG without HEIF, which shows everything
-the camera does. Give all the numbers, also those that do not fit a simple story.
+For more than two cameras, for JPEG and HEIF photos, for zoom steps, or for a report with
+charts, use [realdetail](https://github.com/Napolitain/realdetail), the test lab that grew
+out of this check. It uses the same chart.
 
 Besides MTF50 it compares the finest visible detail (MTF10), distortion, dark corners,
 colour fringes, grain, and light collected per second. These are also in each report.

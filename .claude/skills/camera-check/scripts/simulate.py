@@ -219,160 +219,6 @@ def known_extras():
     return lines
 
 
-def whole_report():
-    """A folder with a finished photo and a broken one gives values, and says what failed."""
-    import cameras
-    import photos
-    from PIL import Image
-
-    camera, blur = Phone(), 1.0
-    light = 0.45 * camera.photo((0.0, 0.0, 2210.0), 35, blur, False)
-    light = np.clip(light + camera.random.normal(0, 0.003, light.shape), 0, 1)
-    values = np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055)
-    with tempfile.TemporaryDirectory() as home:
-        folder = Path(home) / "made-up" / "jpeg"
-        folder.mkdir(parents=True)
-        picture = Image.fromarray(np.uint8(np.round(values * 255))).convert("RGB")
-        about = Image.Exif()
-        about.get_ifd(34665)[41989] = 33
-        picture.save(folder / "chart.jpg", quality=97, subsampling=0, exif=about)
-        (folder / "broken.jpg").write_text("no photo")
-        text = cameras.report(Path(home), 2210)
-        page = (Path(home) / "report.html").read_text()
-        again = cameras.report(Path(home), 2210)
-        kept = len(list((folder / ".measured").glob("measure-*")))
-        whole_photo = photos.measure(folder / "chart.jpg")
-        found, corners = whole_photo["values"], whole_photo.get("corners", [])
-        # A camera that changes lenses gets one line for every lens.
-        about.get_ifd(34665).update({42036: "Made up 24-70mm", 42034: (24.0, 70.0, 2.8, 2.8)})
-        about.get_ifd(34665).update({33434: 0.01, 33437: 2.8, 34855: 200})
-        picture.save(folder / "zoom.jpg", quality=97, subsampling=0, exif=about)
-        shot = cameras.lens(folder / "zoom.jpg")[3]
-        (Path(home) / "names.json").write_text('{"made-up": {"name": "Made up", "changes lenses": true}}')
-        lenses = cameras.report(Path(home), 2210)
-        (Path(home) / "light.json").write_text('{"": 80, "made-up/jpeg": 20000}')
-        cameras.report(Path(home), 2210)
-        lit = (Path(home) / "report.html").read_text()
-    lamps = {"": 80, "one/jpeg": 500}
-    frequencies = np.linspace(0.01, 0.6, 2000)
-    contrast = np.exp(-2 * (np.pi * blur * frequencies) ** 2) * np.sinc(frequencies)
-    true = float(frequencies[np.argmax(contrast < 0.5)]) * 2 * light.shape[0]
-    whole = {"top left": (300, 300), "top right": (1300, 300), "bottom left": (300, 900), "bottom right": (1300, 900)}
-    cut = whole | {"top right": (1550, 300), "bottom right": (1550, 900)}
-    return [
-        close("all sheets in the photo", int(photos.complete(light, whole | {"centre": (800, 600)})), 1, 0),
-        close("cut off sheets are noticed", int(photos.complete(light, cut | {"centre": (925, 600)})), 0, 0),
-        close("edges in a finished photo", round(found["centre"]), true, 0.12 * true),
-        close("texture in a finished photo", round(found["texture"]), true, 0.12 * true),
-        close("no overshoot without sharpening", round(found["overshoot"], 1), 0, 2),
-        close("report names the camera and the broken file", int("made-up jpeg" in text and "broken.jpg" in text), 1, 0),
-        close("focal length comes from the file", int("| 33 | made-up jpeg" in text), 1, 0),
-        close("zoom that the file leaves out is measured", cameras.focal_length(27, 49.0), 49, 0),
-        close("real lens when the file names none", cameras.focal_length(0, 83.0, [35, 85]), 85, 0),
-        close("zoomed photo is not a real lens", cameras.focal_length(0, 49.0, [27, 85]), 49, 0),
-        close("most that the pixels hold", int(cameras.at_limit({"lines": 6000, "values": {"centre": 3000}}, "centre")), 1, 0),
-        close("below what the pixels hold", int(cameras.at_limit({"lines": 6000, "values": {"centre": 2900}}, "centre")), 0, 0),
-        close("each lens on its own", int("made-up Made up 24-70mm jpeg" in lenses), 1, 0),
-        close("unnamed lens on its own", int("made-up unknown lens jpeg" in lenses), 1, 0),
-        close("measured photos are remembered", int(again == text and kept > 0), 1, 0),
-        close("four different corner close-ups", len(set(corners)), 4, 0),
-        close("corner close-ups are on the page", sum(corner in page for corner in corners), 4, 0),
-        close("exposure comes from the file", int(shot == {"seconds": 0.01, "aperture": 2.8, "iso": 200}), 1, 0),
-        close("light of the longest folder", cameras.lux_of(Path("one/jpeg/a.jpg"), lamps), 500, 0),
-        close("light of everything else", cameras.lux_of(Path("one/jpeg-2/a.jpg"), lamps), 80, 0),
-        close("no light without the file", int(cameras.lux_of(Path("one/a.jpg"), {}) is None and '"lux": null' in page), 1, 0),
-        close("light is on the page", int('"lux": 20000' in lit), 1, 0),
-        close("the page has the data and pictures", int("made-up" in page and page.count("data:image/") == 8), 1, 0),
-    ]
-
-
-def known_quality():
-    """Real and invented detail, halos, colours and noise, each on a photo made with a known amount."""
-    import analysis as a
-    import phone
-    import photos
-    import quality
-    import sharpness
-
-    camera = Phone()
-    clean = 0.45 * camera.photo((0.0, 0.0, 2210.0), 50, 0.8, False)
-    middle = chart.locate_middle(a.planes(clean)[1])
-    random = camera.random
-
-    def look(image):
-        raw = phone.with_green(image, image)
-        edges = []
-        sides = sharpness.measure(raw, middle, 1, edges)["centre"]
-        dots, truth = photos.texture(raw, middle)
-        curve = np.median([edge["curve"] for edge in edges], axis=0)
-        return {
-            "kept": quality.kept(curve, dots),
-            "real": quality.falls_below(truth),
-            "dots": quality.falls_below(dots),
-            "halo": float(np.median([edge["halo"] for edge in edges])),
-            "direction": 200 * (sides[0] - sides[1]) / sum(sides),
-            "curve": curve,
-        }
-
-    plain = look(clean + random.normal(0, 0.002, clean.shape))
-    sharp = look(clean + 1.0 * (clean - ndimage.gaussian_filter(clean, 1.5)))
-    wide = look(clean + 1.0 * (clean - ndimage.gaussian_filter(clean, 3)))
-    # Software that keeps clean edges but smooths busy detail.
-    corner, scale, along = sharpness.layout(clean, middle)
-    y, x = np.mgrid[0 : clean.shape[0], 0 : clean.shape[1]]
-    strong = np.zeros(clean.shape, bool)
-    for way in (-1, 1):
-        across, down = corner["centre"] + way * 95 * scale * along
-        strong |= (np.abs(x - across) < 32 * scale) & (np.abs(y - down) < 32 * scale)
-    soft = ndimage.gaussian_filter(clean, 1.5)
-    smoothed = look(np.where(strong, clean, soft))
-    invented = random.normal(0, 1, clean.shape)
-    invented = ndimage.gaussian_filter(invented, 0.6) - ndimage.gaussian_filter(invented, 1.5)
-    fake = look(clean + 0.05 * invented / invented.std())
-    shaken = look(ndimage.uniform_filter1d(clean, 4, axis=1))
-    true = np.exp(-2 * (np.pi * 0.8 * sharpness.GRID) ** 2) * np.sinc(sharpness.GRID)
-    lines = [
-        close("whole curve, largest error", round(float(np.abs(plain["curve"] - true).max()), 3), 0, 0.05),
-        close("texture kept without processing", round(plain["kept"]), 100, 10),
-        close("texture kept after even sharpening", round(sharp["kept"]), 100, 12),
-        close("smoothed texture is noticed", int(smoothed["kept"] < plain["kept"] - 10), 1, 0),
-        close("invented detail is not real detail", int(fake["real"] < 0.8 * plain["real"]), 1, 0),
-        close("invented detail does not change texture", round(fake["dots"] / plain["dots"], 2), 1, 0.08),
-        close("wide halos are wider", int(wide["halo"] > 1.2 * sharp["halo"]), 1, 0),
-        close("equal in both directions", round(plain["direction"], 1), 0, 4),
-        close("sideways shake is noticed", int(shaken["direction"] < -15), 1, 0),
-    ]
-
-    def pair(size):
-        made = []
-        for _ in range(2):
-            grain = random.normal(0, 1, clean.shape)
-            grain = ndimage.gaussian_filter(grain, size) if size else grain
-            made.append(clean + 0.004 * grain / grain.std())
-        return quality.noise(*made, middle)
-
-    fine, spots = pair(0), pair(2.5)
-    level = float(np.median(clean))
-    true = 100 * 0.004 / level * np.sqrt(8e6 / clean.size) * np.sqrt(level / 0.4)
-    lines.append(close("grain of the wall", round(fine["grain"], 2), true, 0.1 * true))
-    lines.append(close("fine grain has no blotches", round(fine["blotches"], 2), 1, 0.12))
-    lines.append(close("blotches are noticed", int(spots["blotches"] > 1.8 and spots["smoothed"]), 1, 0))
-    colours = np.repeat(clean[..., None], 3, axis=2).astype(np.float32)
-    found = []
-    for amount in (0, 1):
-        photo = phone.mosaic(colours, None, [0, 0, 0], 1.0, 0)
-        # Red moved by a pixel, as bad colour processing does.
-        photo.colours = colours if not amount else np.dstack([np.roll(clean, 1, 1), clean, clean])
-        found.append(quality.false_colours(photo, middle))
-    lines.append(close("no false colours in grey", round(found[0], 2), 0, 0.1))
-    lines.append(close("false colours are noticed", int(found[1] > 3), 1, 0))
-    even = {name: (0.2, 0.2) for name in chart.NAMES}
-    tilted = even | {"top right": (0.1, 0.1), "bottom right": (0.1, 0.1)}
-    lines.append(close("a soft right side", round(quality.tilt(tilted)[0], 1), 66.7, 0.1))
-    lines.append(close("top and bottom alike", round(quality.tilt(tilted)[1], 1), 0, 0.1))
-    return lines
-
-
 def finds_middle():
     """Whether the middle sheet is found, not another one, from close to far."""
     import analysis as a
@@ -395,27 +241,6 @@ def finds_middle():
     off = np.hypot(*(np.array(found["centre"]) - (600, 400))) / found["scale"] if found else 9999.0
     lines.append(close("a round lamp is not the middle sheet, mm away", round(float(off), 1), 0, 6))
     return lines
-
-
-def far_away():
-    """Real detail of an ultra-wide photo agrees with a longer one that is equally blurred and noisy."""
-    import photos
-    from PIL import Image
-
-    camera, found = Phone(), {}
-    with tempfile.TemporaryDirectory() as home:
-        for focal in (13, 35):
-            light = 0.45 * camera.photo((0.0, 0.0, 2210.0), focal, 1.0, False)
-            light = np.clip(light + camera.random.normal(0, 0.02, light.shape), 0, 1)
-            values = np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055)
-            path = Path(home) / f"{focal}.png"
-            Image.fromarray(np.uint8(np.round(values * 255))).convert("RGB").save(path)
-            found[focal] = photos.measure(path)["values"]
-    true = found[35]["real"]
-    return [
-        close("real detail from far away", round(found[13].get("real", 0)), true, 0.08 * true),
-        close("no edge sharpness from far away", int("centre" in found[13]), 0, 0),
-    ]
 
 
 def explains_missing_raw():
@@ -565,7 +390,7 @@ def main(part="all"):
     print("\n".join(line for _, lines in results for line in lines))
     good = [good for good, _ in results]
     if part != "camera":
-        known = known_extras() + finds_middle() + far_away() + known_quality() + whole_report()
+        known = known_extras() + finds_middle()
         good += [passed for passed, _ in known]
         print("\n".join(line for _, line in known))
         good.append(explains_missing_raw())
