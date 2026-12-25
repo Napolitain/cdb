@@ -18,6 +18,7 @@ cdb history                          # changes made by cdb
 cdb undo                             # reverse the last one
 
 cdb shoot photos --count 3 --every 5 # take photos and copy them to a directory
+cdb shoot photos --pixel-shift       # one whole Pixel Shift burst, switched on in the menu
 cdb tether photos                    # copy photos as you take them, until Ctrl-C
 
 cdb config save camera.toml          # settings as a file, made for git
@@ -54,6 +55,23 @@ on a full disk, is lost.
 `shoot --with mode=manual shutter-speed=10s` uses settings for those photos only, and
 then puts everything back. This also works for the mode, whatever the dial says.
 
+`shoot --pixel-shift` takes one Pixel Shift burst. First put the camera on a tripod, and in
+its menu, under Shooting > Drive Mode > Pixel Shift Multi Shoot., switch the mode on and
+choose 4 or 16 shots and the shortest interval. cdb then presses the shutter once and copies
+files until every RAW file has arrived and the camera reports that it is done. If some are
+missing it fails and says how many arrived, and never presses again. How long it waits
+depends on the exposure, the interval and the number of shots. Ctrl-C stops the copying, but
+not the burst in the camera. 16 uncompressed files of an A7R V take about 2 GB.
+
+- The camera does not merge the files: open them in Sony's
+  [Imaging Edge Desktop](https://support.d-imaging.sony.co.jp/support/ilc/psms/ilce7rm5/en/index.html).
+- You switch the mode on and off by hand. Sony documents the USB controls that do so, but not
+  for this camera, and cdb sends nothing whose effect is not documented. While the mode is
+  on, the camera itself sets and locks other settings, such as uncompressed RAW and the
+  electronic shutter. They return when you switch it off.
+- While the mode is on, `shoot` without `--pixel-shift` presses nothing and says why, because
+  it could return after a part of the burst.
+
 With [Claude Code](https://claude.com/claude-code) and `uv`, `/camera-check` in this
 repository runs a guided check of the camera and lens for faults and dirt, such as a
 new lens or a dusty sensor. It takes and measures the photos, and says what to do. It also
@@ -89,6 +107,7 @@ src/sony.rs     Sony extension: handshake and properties
 src/settings.rs named settings: labels, planning and applying changes
 src/config.rs   configuration files
 src/capture.rs  taking photos and copying them
+src/capture/pixel_shift.rs  taking a Pixel Shift burst
 src/watch.rs    detecting property changes
 src/learn.rs    naming unknown properties with the user
 src/history.rs  change history for undo

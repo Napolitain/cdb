@@ -36,6 +36,7 @@ description: Controls a Sony camera over USB with the cdb command line - reads a
 | Reverse the last change | `cdb undo` |
 | Take photos into a folder | `cdb shoot FOLDER --count 3 --every 5` |
 | Take photos with settings for those photos only | `cdb shoot FOLDER --with mode=manual shutter-speed=1/100 iso=640` |
+| Take one Pixel Shift burst, after the person switched the mode on | `cdb shoot FOLDER --pixel-shift` |
 | Copy photos while the person takes them | `cdb tether FOLDER` |
 | Keep all settings in a file, compare, put back | `cdb config save FILE`, `config diff FILE`, `config apply FILE` |
 | Keep a few settings under a name | `cdb preset save NAME iso aperture`, `cdb preset apply NAME` |
@@ -52,5 +53,9 @@ Add `--json` when a program reads the answer. Use `--device ID` with more than o
   the likely reason.
 - `shoot` saves photos on the cards and on the computer. Use `--only-computer` only for tests
   that can be repeated, such as chart photos: a photo that fails to copy is then lost.
+- Pixel Shift is switched on and off by the person, in the camera's menu: Shooting > Drive
+  Mode > Pixel Shift Multi Shoot. cdb cannot do it, on purpose. While it is on, plain `shoot`
+  refuses. If `shoot --pixel-shift` fails, tell the person how many files arrived, and ask
+  before taking another burst. The files are merged in Sony's Imaging Edge Desktop.
 - A value such as `#9` has no documented meaning. Do not set it.
 - At slow shutter speeds, use a tripod and leave the camera alone between photos.

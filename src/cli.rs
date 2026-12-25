@@ -96,23 +96,7 @@ enum Command {
     /// Name unknown properties by changing settings on the camera
     Learn,
     /// Take photos and copy them to the computer
-    Shoot {
-        /// Directory for the photos
-        #[arg(default_value = ".")]
-        directory: PathBuf,
-        /// Number of times to press the shutter button
-        #[arg(long, default_value_t = 1)]
-        count: u32,
-        /// Seconds from one press to the next
-        #[arg(long, default_value_t = 0)]
-        every: u64,
-        /// Settings for these photos only, such as mode=manual, put back afterwards
-        #[arg(long = "with", value_name = "NAME=VALUE", num_args = 1.., value_parser = assignment)]
-        with: Vec<(String, String)>,
-        /// Save nothing on the cards, for tests that can be repeated. A photo that fails to copy is lost
-        #[arg(long)]
-        only_computer: bool,
-    },
+    Shoot(ShootArgs),
     /// Copy photos to the computer as they are taken, until Ctrl-C
     Tether {
         /// Directory for the photos
@@ -193,13 +177,35 @@ struct PropsArgs {
     unknown: bool,
 }
 
+#[derive(Debug, Args)]
+struct ShootArgs {
+    /// Directory for the photos
+    #[arg(default_value = ".")]
+    directory: PathBuf,
+    /// Number of times to press the shutter button
+    #[arg(long, default_value_t = 1)]
+    count: u32,
+    /// Seconds from one press to the next
+    #[arg(long, default_value_t = 0)]
+    every: u64,
+    /// Settings for these photos only, such as mode=manual, put back afterwards
+    #[arg(long = "with", value_name = "NAME=VALUE", num_args = 1.., value_parser = assignment)]
+    with: Vec<(String, String)>,
+    /// Save nothing on the cards, for tests that can be repeated. A photo that fails to copy is lost
+    #[arg(long)]
+    only_computer: bool,
+    /// Take one whole Pixel Shift burst. Switch the mode on in the camera's menu first
+    #[arg(long, conflicts_with_all = ["count", "every"])]
+    pixel_shift: bool,
+}
+
 /// Runs the command line and reports failures on stderr.
 #[must_use]
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
     let stoppable = matches!(
         cli.command,
-        Command::Watch { .. } | Command::Shoot { .. } | Command::Tether { .. }
+        Command::Watch { .. } | Command::Shoot(_) | Command::Tether { .. }
     );
     if stoppable
         && let Err(error) = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
@@ -375,32 +381,7 @@ fn answer<W: Wire>(
             }
             editor.save(&[], file, out)
         }
-        Command::Shoot {
-            directory,
-            count,
-            every,
-            with,
-            only_computer,
-        } => {
-            let mut with = with.clone();
-            if *only_computer {
-                if with.iter().any(|(name, _)| name == SAVE_TO) {
-                    return Err(failure("use either --only-computer or --with save-to"));
-                }
-                fs::create_dir_all(directory)?;
-                with.push((SAVE_TO.to_owned(), "computer".to_owned()));
-            } else {
-                editor.prepare_photos(directory, out)?;
-            }
-            let every = Duration::from_secs(*every);
-            let mut take =
-                |session: &mut Session<W>| shoot(session, directory, *count, every, cli.json, out);
-            if with.is_empty() {
-                take(editor.session)
-            } else {
-                settings::during(editor.session, &with, take)
-            }
-        }
+        Command::Shoot(args) => editor.shoot(args, out),
         Command::Tether { directory, seconds } => {
             editor.prepare_photos(directory, out)?;
             let limit = seconds.map(Duration::from_secs);
@@ -523,6 +504,36 @@ impl<W: Wire> Editor<'_, W> {
             return Ok(());
         }
         self.change(&both, false, out)
+    }
+
+    fn shoot(&mut self, args: &ShootArgs, out: &mut impl Write) -> Result<()> {
+        // Checked again before each press, but this comes before any change.
+        capture::pixel_shift::expect(self.properties, args.pixel_shift)?;
+        let directory = &args.directory;
+        let mut with = args.with.clone();
+        if args.only_computer {
+            if with.iter().any(|(name, _)| name == SAVE_TO) {
+                return Err(failure("use either --only-computer or --with save-to"));
+            }
+            fs::create_dir_all(directory)?;
+            with.push((SAVE_TO.to_owned(), "computer".to_owned()));
+        } else {
+            self.prepare_photos(directory, out)?;
+        }
+        let as_json = self.as_json;
+        let mut take = |session: &mut Session<W>| {
+            if args.pixel_shift {
+                shoot_burst(session, directory, as_json, out)
+            } else {
+                let every = Duration::from_secs(args.every);
+                shoot(session, directory, args.count, every, as_json, out)
+            }
+        };
+        if with.is_empty() {
+            take(self.session)
+        } else {
+            settings::during(self.session, &with, take)
+        }
     }
 
     fn undo(&mut self, dry_run: bool, out: &mut impl Write) -> Result<()> {
@@ -836,6 +847,18 @@ fn shoot<W: Wire>(
         })?;
     }
     Ok(())
+}
+
+fn shoot_burst<W: Wire>(
+    session: &mut Session<W>,
+    directory: &Path,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let stopped = || INTERRUPTED.load(Ordering::Relaxed);
+    capture::pixel_shift::shoot(session, directory, &stopped, &mut |photo| {
+        show_photo(&photo, as_json, out)
+    })
 }
 
 /// Copies new photos until the limit, Ctrl-C or an error.

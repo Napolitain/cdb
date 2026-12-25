@@ -17,6 +17,8 @@ use crate::{
     sony::{self, Properties},
 };
 
+pub mod pixel_shift;
+
 /// Handle of the oldest photo waiting to be copied.
 const PHOTO: u32 = 0xFFFF_C001;
 /// Property counting the waiting photos. They can be read only once `READY` is set;
@@ -170,13 +172,16 @@ fn patience(exposure: Duration) -> Duration {
 /// Takes a photo and copies it, with any others the camera makes along with it.
 ///
 /// # Errors
-/// Fails if the camera is set to bulb, takes no photo, or the copy fails.
+/// Fails if the camera is set to bulb or Pixel Shift, takes no photo, or the copy fails.
 pub fn shoot<W: Wire>(
     session: &mut Session<W>,
     directory: &Path,
     saved: &mut impl FnMut(Saved) -> io::Result<()>,
 ) -> Result<()> {
-    let exposure = exposure(&sony::properties(session)?)
+    let properties = sony::properties(session)?;
+    // This function would return after the first part of a burst.
+    pixel_shift::expect(&properties, false)?;
+    let exposure = exposure(&properties)
         .ok_or_else(|| failure("cannot shoot with an unknown or bulb exposure"))?;
     // Photos taken earlier come first, so they are not mistaken for this one.
     copy_ready(session, directory, saved)?;

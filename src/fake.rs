@@ -14,9 +14,27 @@ use crate::{
 const A7R5: &[u8] = include_bytes!("../tests/fixtures/ilce-7rm5-4.00.bin");
 const GENERAL_ERROR: u16 = 0x2002;
 const INVALID_OBJECT: u16 = 0x2009;
+/// What an A7R V set and locked while Pixel Shift was on: file format RAW, uncompressed,
+/// electronic shutter, `SteadyShot` off, long exposure noise reduction off.
+const PIXEL_SHIFT_FORCES: [(u16, u128); 5] = [
+    (0xD253, 1),
+    (0xD288, 5),
+    (0xD0DF, 3),
+    (0xD0D9, 1),
+    (0xD15B, 1),
+];
 
 /// Reaction to a property being written.
 type Rule = fn(&mut FakeCamera, u16);
+
+/// One shot of a Pixel Shift burst.
+#[derive(Debug, Clone, Default)]
+pub struct Shot {
+    /// Property listings until it is taken.
+    pub delay: usize,
+    /// Files it makes.
+    pub files: Vec<(String, Vec<u8>)>,
+}
 
 /// A camera held entirely in memory.
 #[derive(Default)]
@@ -45,6 +63,8 @@ pub struct FakeCamera {
     pub announced_size: Option<u32>,
     /// Photos taken by each press of the shutter button.
     pub exposures: VecDeque<Vec<(String, Vec<u8>)>>,
+    /// Shots that a press takes while Pixel Shift is on.
+    pub burst: VecDeque<Shot>,
     /// Photos waiting to be copied.
     pub photos: VecDeque<(String, Vec<u8>)>,
     /// Property listings during which new photos are not ready yet.
@@ -57,6 +77,9 @@ pub struct FakeCamera {
     pub refuse_control: Option<(u16, u16)>,
     /// Whether a previous program left its session open.
     pub session_open: bool,
+    /// Shots of the running burst that are still to come.
+    running: VecDeque<Shot>,
+    before_pixel_shift: Vec<Property>,
     output: Vec<u8>,
     position: usize,
     pending: Option<(u16, [u8; 4], u16)>,
@@ -81,6 +104,69 @@ impl FakeCamera {
         let index = self.properties.iter().position(|p| p.code == code);
         let index = index.unwrap_or_else(|| panic!("fake camera has no property {code:#06x}"));
         &mut self.properties[index]
+    }
+
+    fn set(&mut self, code: u16, value: u128) {
+        self.property(code).current = Value::Unsigned(value);
+    }
+
+    /// Switches Pixel Shift on, as the person does in the menu, and prepares a burst with
+    /// one RAW file for each shot.
+    pub fn pixel_shift_on(&mut self, shots: u16) {
+        self.before_pixel_shift = self.properties.clone();
+        self.set(0xD239, 1);
+        for (code, value) in [(0xD23A, shots.into()), (0xD23B, 0xFFFF)] {
+            self.set(code, value);
+            self.property(code).enabled_flag = 1;
+        }
+        for (code, value) in PIXEL_SHIFT_FORCES {
+            self.set(code, value);
+            self.property(code).enabled_flag = 0;
+        }
+        self.burst = (1..=shots)
+            .map(|number| Shot {
+                delay: 1,
+                files: vec![(format!("PS{number}.ARW"), vec![7; 9])],
+            })
+            .collect();
+    }
+
+    /// Switches it off again: everything it changed returns.
+    pub fn pixel_shift_off(&mut self) {
+        self.properties = std::mem::take(&mut self.before_pixel_shift);
+        self.burst.clear();
+    }
+
+    /// Moves a running burst on by one property listing.
+    fn advance_burst(&mut self) {
+        let Some(shot) = self.running.front_mut() else {
+            return;
+        };
+        if shot.delay > 1 {
+            shot.delay -= 1;
+            return;
+        }
+        let files = self.running.pop_front().unwrap_or_default().files;
+        self.photos.extend(files);
+        if self.running.is_empty() {
+            self.set(0xD23C, 0);
+        } else if let Value::Unsigned(number) = self.property(0xD23D).current {
+            self.set(0xD23D, number + 1);
+        }
+    }
+
+    fn press(&mut self) {
+        let mode = self.properties.iter().find(|p| p.code == 0xD239);
+        if mode.is_none_or(|mode| mode.current != Value::Unsigned(1)) {
+            self.photos
+                .extend(self.exposures.pop_front().unwrap_or_default());
+            return;
+        }
+        self.running = std::mem::take(&mut self.burst);
+        if !self.running.is_empty() {
+            self.set(0xD23C, 1);
+            self.set(0xD23D, 1);
+        }
     }
 
     fn list(&self) -> Vec<u8> {
@@ -137,6 +223,7 @@ impl FakeCamera {
                 self.reply(code, id, Some(&info), 0x2001);
             }
             0x9209 => {
+                self.advance_burst();
                 self.announce_photos();
                 if let Some((code, left)) = &mut self.unlock {
                     *left = left.saturating_sub(1);
@@ -209,8 +296,7 @@ impl FakeCamera {
         }
         self.controls.push(movement);
         if movement == (0xD2C2, 2) {
-            self.photos
-                .extend(self.exposures.pop_front().unwrap_or_default());
+            self.press();
         }
         0x2001
     }

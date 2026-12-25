@@ -93,3 +93,14 @@ fn refusal_names_the_operation() {
 fn only_the_shutter_can_be_pressed() {
     assert_eq!(Button::ALL.map(Button::code), [0xD2C1, 0xD2C2]);
 }
+
+#[test]
+fn pixel_shift_is_never_switched_or_cancelled() {
+    // Sony's PTP 2 reference (page 27) does not list these controls for the ILCE-7RM5.
+    let undocumented = [0xD2D3, 0xD2D4];
+    assert!(!Button::ALL.iter().any(|b| undocumented.contains(&b.code())));
+    // As properties they are no way around it. The mode, status and progress are read-only.
+    for code in undocumented.into_iter().chain([0xD239, 0xD23C, 0xD23D]) {
+        assert!(WritableProperty::try_from(code).is_err(), "{code:#06x}");
+    }
+}

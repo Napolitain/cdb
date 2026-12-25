@@ -566,3 +566,54 @@ fn tether_copies_photos_without_pressing_anything() -> io::Result<()> {
     assert!(camera.controls.is_empty() && camera.writes.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_pixel_shift_burst_is_copied_and_then_ordinary_photos_work_again() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().join("new").to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    let before = camera.properties.clone();
+    camera.pixel_shift_on(16);
+    let (_, result) = run_in(home.path(), &mut camera, &["set", "steadyshot=on"]);
+    assert!(error(result).contains("not changed"), "locked by the mode");
+
+    let burst = ["shoot", &directory, "--pixel-shift", "--only-computer"];
+    let (output, result) = run_in(home.path(), &mut camera, &burst);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output.matches(".ARW").count(), 16);
+    assert_eq!(fs::read_dir(&directory)?.count(), 16);
+    assert_eq!(camera.controls.len(), 4, "one press and release");
+
+    camera.pixel_shift_off();
+    assert_eq!(camera.properties, before);
+    camera.exposures = vec![vec![("A.HIF".to_owned(), vec![1; 10])]].into();
+    let (output, result) = run_in(home.path(), &mut camera, &["shoot", &directory]);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(output.contains("A.HIF"));
+    Ok(())
+}
+
+#[test]
+fn shooting_changes_nothing_if_pixel_shift_is_not_as_asked() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().join("new").to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    let burst = ["shoot", &directory, "--pixel-shift"];
+    let (_, result) = run_in(home.path(), &mut camera, &burst);
+    assert!(error(result).contains("Shooting > Drive Mode > Pixel Shift"));
+
+    camera.pixel_shift_on(4);
+    let (_, result) = run_in(home.path(), &mut camera, &["shoot", &directory]);
+    assert!(error(result).contains("`cdb shoot --pixel-shift`"));
+    assert!(camera.controls.is_empty() && camera.writes.is_empty());
+    assert!(!Path::new(&directory).exists());
+    Ok(())
+}
+
+#[test]
+fn a_pixel_shift_burst_cannot_be_repeated() {
+    for option in ["--count", "--every"] {
+        let arguments = ["cdb", "shoot", "--pixel-shift", option, "2"];
+        assert!(Cli::try_parse_from(arguments).is_err(), "{option}");
+    }
+}
