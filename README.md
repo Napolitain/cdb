@@ -56,7 +56,7 @@ on a full disk, is lost.
 then puts everything back. This also works for the mode, whatever the dial says.
 
 `shoot --pixel-shift` takes one Pixel Shift burst. First put the camera on a tripod, and in
-its menu, under Shooting > Drive Mode > Pixel Shift Multi Shoot., switch the mode on and
+its menu, under Shooting > Drive Mode > Pixel Shift Multi Shoot, switch the mode on and
 choose 4 or 16 shots and the shortest interval. cdb then presses the shutter once and copies
 files until every RAW file has arrived and the camera reports that it is done. If some are
 missing it fails and says how many arrived, and never presses again. How long it waits
