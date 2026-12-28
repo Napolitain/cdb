@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,6 +93,9 @@ interface Actions {
 
 private const val BRIEF = 4500L
 
+/** Longer, because there is something to decide. */
+private const val UNDOABLE = 8000L
+
 /** The whole app. */
 @Composable
 fun AppScreen(state: State, actions: Actions, modifier: Modifier = Modifier, first: Int = R.string.shoot) {
@@ -137,7 +141,7 @@ private fun Message(notice: Notice?, actions: Actions, modifier: Modifier) {
     if (notice != null) shown = notice
     LaunchedEffect(notice) {
         if (notice?.remedy == null || notice.remedy == Remedy.UNDO) {
-            delay(BRIEF)
+            delay(if (notice?.remedy == Remedy.UNDO) UNDOABLE else BRIEF)
             gone = true
         }
     }
@@ -232,8 +236,9 @@ private fun LastPhoto(state: State, actions: Actions) {
     LaunchedEffect(state.working && !state.tethering) {
         if (state.working && !state.tethering) {
             dark.snapTo(1f)
-            dark.animateTo(0f, tween(420))
         }
+        // Also when the photo is already there, which cuts the first attempt short.
+        dark.animateTo(0f, tween(420))
     }
     Box(Modifier.fillMaxWidth().aspectRatio(3f / 2f).background(Color(0xFF050606))) {
         if (photo == null) {
@@ -265,7 +270,9 @@ private fun LastPhoto(state: State, actions: Actions) {
 
 @Composable
 private fun Strip(photos: List<Photo>, actions: Actions) {
-    LazyRow(Modifier.fillMaxWidth().padding(top = 4.dp).height(56.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val list = rememberLazyListState()
+    LaunchedEffect(photos.firstOrNull()?.uri) { list.animateScrollToItem(0) }
+    LazyRow(Modifier.fillMaxWidth().padding(top = 4.dp).height(56.dp), list, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items(photos, key = { it.uri }) { Small(it, actions, Modifier.animateItem().size(84.dp, 56.dp)) }
     }
 }
@@ -308,7 +315,7 @@ private fun ColumnScope.Exposure(state: State, actions: Actions) {
             Dial(setting.choices, setting.value, state.busy, { it.replaceFirstChar(Char::uppercase) }) { actions.change(chosen, it) }
         }
     } else {
-        Box(Modifier.fillMaxWidth().height(92.dp).border(1.dp, look.edge).padding(horizontal = 24.dp), Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(if (state.tethering) 72.dp else 92.dp).border(1.dp, look.edge).padding(horizontal = 24.dp), Alignment.Center) {
             val why = when {
                 state.tethering -> R.string.use_camera
                 state.working -> R.string.taking

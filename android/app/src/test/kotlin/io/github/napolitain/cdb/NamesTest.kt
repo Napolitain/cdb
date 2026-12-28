@@ -36,6 +36,12 @@ class NamesTest {
     }
 
     @Test
+    fun `the most used settings come first`() {
+        val settings = listOf("bulb-time", "flash", "iso", "aperture", "mode").map(::setting)
+        assertEquals(listOf("mode", "aperture", "iso", "flash", "bulb-time"), grouped(settings, "").single().second.map { it.name })
+    }
+
+    @Test
     fun `search finds words in any order`() {
         val settings = listOf("focus-mode", "iso", "iso-auto-max").map(::setting)
         assertEquals(listOf("iso-auto-max"), grouped(settings, " max iso ").flatMap { it.second }.map { it.name })

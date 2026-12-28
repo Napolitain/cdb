@@ -48,6 +48,9 @@ object Names {
     /** The title of the group a setting belongs to. */
     fun group(name: String): String = groups.firstOrNull { (_, starts) -> starts.any(name::startsWith) }?.first ?: OTHER
 
+    /** Where a setting comes in its group: in the order of [groups], the most used first. */
+    fun place(name: String): Int = groups.firstOrNull { it.first == group(name) }?.second.orEmpty().indexOfFirst(name::startsWith)
+
     /** All groups, in the order to show them. */
     val order = groups.map { it.first } + OTHER
 }

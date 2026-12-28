@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.napolitain.cdb.bridge.Setting
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,6 +119,35 @@ class ScreensTest {
         draw("type")
         compose.onNodeWithText("Change").performClick()
         assertEquals(listOf("color-temperature=6000"), done)
+    }
+
+    @Test
+    fun `new photos enter the strip where they can be seen`() {
+        val now = mutableStateOf(state.copy(busy = true, working = true, tethering = true))
+        compose.setContent { CompositionLocalProvider(LocalInspectionMode provides true) { Themed(false) { AppScreen(now.value, actions) } } }
+        for (number in 4128..4132) {
+            now.value = now.value.run { copy(photos = listOf(Photo("DSC0$number.ARW", 1, Uri.parse("content://photo/$number"))) + photos) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription("DSC04131.ARW").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a photo that arrives at once is not left in the dark`() {
+        compose.mainClock.autoAdvance = false
+        val now = mutableStateOf(state)
+        compose.setContent { CompositionLocalProvider(LocalInspectionMode provides true) { Themed(false) { AppScreen(now.value, actions) } } }
+        fun photo() = compose.onRoot().captureToImage().asAndroidBitmap().run { getPixel(width / 2, height / 5) }
+        compose.mainClock.advanceTimeBy(1000)
+        val before = photo()
+        compose.runOnUiThread { now.value = state.copy(busy = true, working = true) }
+        compose.waitForIdle()
+        repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        assertNotEquals(before, photo())
+        compose.runOnUiThread { now.value = state }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(before, photo())
     }
 
     @Test

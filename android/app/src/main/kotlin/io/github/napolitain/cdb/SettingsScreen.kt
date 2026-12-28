@@ -94,7 +94,7 @@ fun grouped(settings: List<Setting>, query: String): List<Pair<String, List<Sett
         wanted.all(text::contains)
     }
     val byGroup = found.groupBy { Names.group(it.name) }
-    return Names.order.mapNotNull { title -> byGroup[title]?.let { title to it } }
+    return Names.order.mapNotNull { title -> byGroup[title]?.let { found -> title to found.sortedBy { Names.place(it.name) } } }
 }
 
 @Composable
