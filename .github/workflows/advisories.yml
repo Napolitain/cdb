@@ -18,6 +18,6 @@ jobs:
               with:
                   tool: cargo-deny
 
-            - run: cargo deny --locked --all-features check --config deny.toml advisories
+            - run: cargo deny --locked --all-features check advisories
 
-            - run: cargo deny --locked --all-features --manifest-path android/bridge/Cargo.toml check --config deny.toml advisories
+            - run: cargo deny --locked --all-features --manifest-path android/bridge/Cargo.toml --config deny.toml check advisories
