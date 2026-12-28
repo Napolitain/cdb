@@ -39,8 +39,6 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2.9.2
 
-            - run: cargo clippy --locked -p libcdb --all-features --target aarch64-linux-android -- -D warnings
-
             - name: The command line does not depend on Android's tools
               run: '! cargo tree --locked --workspace --target all --all-features --prefix none | grep -E "^(uniffi|jni|cdb-android)"'
 
@@ -51,6 +49,14 @@ jobs:
 
             - name: Android SDK
               run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+
+            # The SSH library compiles some C, with the tools of the NDK.
+            - name: Library for Android
+              run: |
+                  tools="$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin"
+                  export CC_aarch64_linux_android="$tools/aarch64-linux-android33-clang"
+                  export AR_aarch64_linux_android="$tools/llvm-ar"
+                  cargo clippy --locked -p libcdb --all-features --target aarch64-linux-android -- -D warnings
 
             - name: App, tests and lint
               working-directory: android
