@@ -54,7 +54,7 @@ jobs:
 
             - name: App, tests and lint
               working-directory: android
-              run: ./gradlew --console=plain :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+              run: ./gradlew --console=plain :app:assembleDebug :app:assembleSimulated :app:testDebugUnitTest :app:lintDebug
 
     platforms:
         strategy:

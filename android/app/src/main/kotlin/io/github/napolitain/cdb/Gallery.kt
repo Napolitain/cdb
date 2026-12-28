@@ -16,7 +16,7 @@ data class Photo(val name: String, val bytes: Long, val uri: Uri)
 
 /** Moves photos from the app's own directory to the phone's gallery. */
 object Gallery {
-    private const val DIRECTORY = "DCIM/cdb"
+    private val DIRECTORY = if (BuildConfig.SIMULATED) "DCIM/cdb simulated" else "DCIM/cdb"
     private val sony = mapOf("arw" to "image/x-sony-arw", "hif" to "image/heif")
 
     /**

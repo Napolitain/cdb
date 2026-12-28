@@ -102,6 +102,7 @@ class CameraHost(private val context: Context) {
     fun find(askAgain: Boolean = false) {
         if (state.busy) return
         if (state.connected) return refresh()
+        if (BuildConfig.SIMULATED) return connect(null)
         val found = usb.deviceList.values.firstOrNull(::isCamera)
         if (askAgain || found != device) asked = false
         device = found
@@ -120,13 +121,15 @@ class CameraHost(private val context: Context) {
     private fun isCamera(device: UsbDevice) = device.vendorId == SONY &&
         (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
 
-    private fun connect(device: UsbDevice) {
+    /** Connects to the camera. Only the simulated one is no USB device. */
+    private fun connect(device: UsbDevice?) {
         state = State(connecting = true, busy = true, photos = state.photos)
         run {
             // The interface is claimed by the library, not here.
-            val opened = usb.openDevice(device) ?: throw IOException("Android could not open the camera")
-            connection = opened
-            val connected = Camera.connect(opened.fileDescriptor, context.filesDir.path)
+            connection = device?.let {
+                usb.openDevice(it) ?: throw IOException("Android could not open the camera")
+            }
+            val connected = Camera.connect(connection?.fileDescriptor ?: NO_DESCRIPTOR, context.filesDir.path)
             camera = connected
             val problem = Gallery.addAll(context, photos)
             val settings = connected.settings()
@@ -285,6 +288,7 @@ class CameraHost(private val context: Context) {
     companion object {
         private const val SONY = 0x054C
         private const val SHOWN = 24
+        private const val NO_DESCRIPTOR = -1
 
         /** Part of the library's message when autofocus finds nothing. */
         private const val NO_FOCUS = "could not focus"

@@ -7,13 +7,18 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use libcdb::usb::Connection;
-
 mod remote;
+#[cfg(any(test, feature = "fake"))]
+mod simulated;
 
 use remote::Remote;
 
 uniffi::setup_scaffolding!();
+
+#[cfg(not(feature = "fake"))]
+type Link = libcdb::usb::Connection;
+#[cfg(feature = "fake")]
+type Link = simulated::Simulated;
 
 /// Why something failed, for display.
 #[derive(Debug, uniffi::Error)]
@@ -119,7 +124,7 @@ pub trait Observer: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct Camera {
     model: String,
-    remote: Mutex<Option<Remote<Connection>>>,
+    remote: Mutex<Option<Remote<Link>>>,
 }
 
 #[uniffi::export]
@@ -196,11 +201,11 @@ impl Camera {
 }
 
 impl Camera {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Remote<Connection>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Remote<Link>>> {
         self.remote.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn with<T>(&self, work: impl FnOnce(&mut Remote<Connection>) -> Result<T>) -> Result<T> {
+    fn with<T>(&self, work: impl FnOnce(&mut Remote<Link>) -> Result<T>) -> Result<T> {
         let mut remote = self.lock();
         let result = remote.as_mut().map_or_else(
             || {
@@ -215,9 +220,9 @@ impl Camera {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(all(not(feature = "fake"), any(target_os = "android", target_os = "linux")))]
 #[allow(unsafe_code)]
-fn open(descriptor: i32) -> Result<Connection> {
+fn open(descriptor: i32) -> Result<Link> {
     if descriptor < 0 {
         return Err(CameraError::Failed("invalid USB connection".to_owned()));
     }
@@ -228,7 +233,16 @@ fn open(descriptor: i32) -> Result<Connection> {
 }
 
 /// So that the rest can be built and tested on any computer.
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
-fn open(_: i32) -> Result<Connection> {
+#[cfg(all(
+    not(feature = "fake"),
+    not(any(target_os = "android", target_os = "linux"))
+))]
+fn open(_: i32) -> Result<Link> {
     Err(CameraError::Failed("only for Android".to_owned()))
+}
+
+#[cfg(feature = "fake")]
+#[allow(clippy::unnecessary_wraps)] // Opening USB can fail.
+fn open(_: i32) -> Result<Link> {
+    Ok(simulated::Simulated::default())
 }

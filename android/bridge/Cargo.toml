@@ -19,6 +19,8 @@ required-features = ["bindgen"]
 [features]
 # The program that writes the Kotlin side.
 bindgen = ["uniffi/cli"]
+# Replaces USB: every connection is to a simulated camera. For trying the app only.
+fake = ["libcdb/fake"]
 
 [dependencies]
 libcdb = { path = "../../crates/libcdb" }

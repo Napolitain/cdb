@@ -149,6 +149,11 @@ ANDROID_HOME=/path/to/sdk ./gradlew :app:assembleDebug :app:testDebugUnitTest :a
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+To try the app without a camera, build `:app:assembleSimulated` and install
+`app/build/outputs/apk/simulated/app-simulated.apk`. It is a second app, "cdb simulated", which can only talk to
+a simulated A7R V: settings, undo and photos work, and while tethering, a photo arrives every
+few seconds. Its pictures go to `DCIM/cdb simulated`.
+
 The tests need no phone. They draw each screen to `android/app/build/screens`.
 
 `android/bridge` is not in the main workspace, so `cdb` gets none of its dependencies.

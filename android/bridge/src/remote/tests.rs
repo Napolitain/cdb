@@ -3,11 +3,13 @@ use std::{fs, path::Path, sync::Mutex};
 use libcdb::{fake::FakeCamera, ptp::Value};
 
 use super::Remote;
-use crate::{CameraError, Observer, Report, Result, Setting};
+use crate::{CameraError, Observer, Report, Result, Setting, simulated::Simulated};
 
 /// Remembers what it was told. Stops or fails if asked to.
 #[derive(Default)]
 struct App {
+    /// Photos after which to stop.
+    enough: Option<usize>,
     events: Mutex<Vec<String>>,
     stop: bool,
     refuse: bool,
@@ -47,7 +49,9 @@ impl Observer for App {
     }
 
     fn stopped(&self) -> bool {
-        self.stop
+        let saved = |events: &Vec<String>| events.iter().filter(|e| e.starts_with("saved")).count();
+        let saved = self.events.lock().map_or(0, |events| saved(&events));
+        self.stop || self.enough.is_some_and(|enough| saved >= enough)
     }
 }
 
@@ -154,5 +158,22 @@ fn tethering_copies_until_the_app_stops_it() -> Result<()> {
     assert_eq!(app.events(), ["save-to -> both", "ready", "saved 10"]);
     assert_eq!(fs::read_dir(photos)?.count(), 1);
     assert!(camera.controls.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_simulated_camera_shoots_and_tethers_like_a_person_would() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut remote = Remote::connect(Simulated::default(), home.path())?;
+    let shot = App::default();
+    remote.shoot(&home.path().join("shot"), &shot)?;
+    assert!(home.path().join("shot/SIM00001.JPG").is_file());
+    let tethered = App {
+        enough: Some(2),
+        ..App::default()
+    };
+    remote.tether(&home.path().join("tethered"), &tethered)?;
+    assert_eq!(fs::read_dir(home.path().join("tethered"))?.count(), 2);
+    assert_eq!(tethered.events()[0], "ready");
     Ok(())
 }
