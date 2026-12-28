@@ -28,7 +28,7 @@ const PIXEL_SHIFT_FORCES: [(u16, u128); 5] = [
 const SPEED: u32 = 100;
 
 /// Reaction to a property being written.
-type Rule = fn(&mut FakeCamera, u16);
+pub type Rule = fn(&mut FakeCamera, u16);
 
 /// One shot of a Pixel Shift burst.
 #[derive(Debug, Clone, Default)]
@@ -90,11 +90,13 @@ pub struct FakeCamera {
 
 impl FakeCamera {
     /// A camera in the state captured from a real A7R V.
+    #[must_use]
     pub fn a7r5() -> Self {
         Self::new(Properties::decode(A7R5).map_or_else(|_| Vec::new(), |list| list.entries))
     }
 
     /// A camera with only these properties.
+    #[must_use]
     pub fn new(properties: Vec<Property>) -> Self {
         Self {
             properties,
@@ -103,6 +105,9 @@ impl FakeCamera {
     }
 
     /// Finds a property that must exist.
+    ///
+    /// # Panics
+    /// Panics if it does not, because the test is wrong then.
     pub fn property(&mut self, code: u16) -> &mut Property {
         let index = self.properties.iter().position(|p| p.code == code);
         let index = index.unwrap_or_else(|| panic!("fake camera has no property {code:#06x}"));

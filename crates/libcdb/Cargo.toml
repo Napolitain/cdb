@@ -1,0 +1,23 @@
+[package]
+name = "libcdb"
+description = "Camera bridge library, built first for the Sony A7R V"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# The simulated camera, for the tests of crates that use this one.
+fake = []
+
+[dependencies]
+nusb = "0.2.9"
+serde_json.workspace = true
+toml = "1.2.3"
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

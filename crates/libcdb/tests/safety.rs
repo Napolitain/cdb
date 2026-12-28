@@ -1,6 +1,6 @@
 //! The safety allowlist seen from outside the crate.
 
-use cdb::safety::{Button, Forbidden, ForbiddenProperty, Operation, WritableProperty};
+use libcdb::safety::{Button, Forbidden, ForbiddenProperty, Operation, WritableProperty};
 
 /// Reviewed separately from the implementation: extending the allowlist must
 /// also be a deliberate change here.

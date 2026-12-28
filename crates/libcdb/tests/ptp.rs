@@ -2,7 +2,7 @@
 
 use std::io;
 
-use cdb::{
+use libcdb::{
     ptp::{Reader, Session, Value, Wire},
     sony::Properties,
 };

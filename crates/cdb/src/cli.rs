@@ -13,7 +13,7 @@ use std::{
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value as Json, json};
 
-use crate::{
+use libcdb::{
     capture::Saved,
     config::Config,
     editor::{Editor, Observer, Report, Shoot},

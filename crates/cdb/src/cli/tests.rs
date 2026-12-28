@@ -4,7 +4,7 @@ use clap::Parser;
 use serde_json::Value as Json;
 
 use super::{Cli, devices, query, select};
-use crate::{
+use libcdb::{
     fake::FakeCamera,
     ptp::{Result, Value},
     sony::{Choices, Property},

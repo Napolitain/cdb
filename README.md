@@ -93,30 +93,31 @@ and `watch` show. They never make a property writable.
 
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
   any PTP operation, and any write to a property, that is not on its allowlists
-  (`src/safety.rs`).
+  (`crates/libcdb/src/safety.rs`).
 - **Platforms:** Linux, macOS and Windows, with macOS developed first.
 - **Transport:** USB first, Wi-Fi (PTP/IP) later.
 
 See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit policies.
 
 ```
-src/lib.rs      library
-src/safety.rs   allowlists of PTP operations and writable properties
-src/ptp.rs      generic PTP: datasets, containers, sessions
-src/sony.rs     Sony extension: handshake and properties
-src/settings.rs named settings: labels, planning and applying changes
-src/config.rs   configuration files
-src/editor.rs   what every front end does: change, undo, use files, shoot, tether
-src/capture.rs  taking photos and copying them
-src/capture/pixel_shift.rs  taking a Pixel Shift burst
-src/watch.rs    detecting property changes
-src/learn.rs    naming unknown properties with the user
-src/history.rs  change history for undo
-src/fake.rs     simulated A7R V for tests
-src/usb.rs      USB transport
-src/cli.rs      command line
-src/main.rs     binary (keep it thin, excluded from coverage and mutation)
-tests/          integration tests
+crates/libcdb/         library, for any front end
+  src/safety.rs        allowlists of PTP operations and writable properties
+  src/ptp.rs           generic PTP: datasets, containers, sessions
+  src/sony.rs          Sony extension: handshake and properties
+  src/settings.rs      named settings: labels, planning and applying changes
+  src/config.rs        configuration files
+  src/editor.rs        what every front end does: change, undo, use files, shoot, tether
+  src/capture.rs       taking photos and copying them
+  src/capture/pixel_shift.rs  taking a Pixel Shift burst
+  src/watch.rs         detecting property changes
+  src/learn.rs         naming unknown properties with the user
+  src/history.rs       change history for undo
+  src/fake.rs          simulated A7R V for tests (feature `fake` for other crates)
+  src/usb.rs           USB transport
+crates/cdb/            command line
+  src/cli.rs           parsing and printing
+  src/main.rs          binary (keep it thin, excluded from coverage and mutation)
+crates/*/tests/        integration tests
 ```
 
 ## Development

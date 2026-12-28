@@ -1,2 +1,4 @@
 # https://mutants.rs/config.html
-exclude_globs = ["src/main.rs", "src/bin/**"]
+exclude_globs = ["crates/*/src/main.rs", "crates/*/src/bin/**", "crates/libcdb/src/fake.rs"]
+# The tests of the command line also cover the library.
+test_workspace = true

@@ -13,14 +13,14 @@ These rules are absolute and override every feature request in this repository:
   exploit the camera or write to its internal storage outside documented settings.
 - Never send an operation whose effect is unknown. Do not scan or fuzz opcodes,
   properties or values on a real camera.
-- Every PTP operation goes through the allowlist in `src/safety.rs`, including raw
+- Every PTP operation goes through the allowlist in `crates/libcdb/src/safety.rs`, including raw
   commands. Do not add a bypass flag. Extend the list only with a cited source for
-  what the operation does, and update `tests/safety.rs` in the same commit.
+  what the operation does, and update `crates/libcdb/tests/safety.rs` in the same commit.
 - Property writes go through `safety::WritableProperty`, which lists only documented
   settings. Extend it under the same rules. Never write a value the camera does not
   currently list as accepted.
 - Buttons are pressed only through `safety::Button`. Extend it under the same rules.
-- Test every change on the simulated camera (`src/fake.rs`) first. On a real camera,
+- Test every change on the simulated camera (`crates/libcdb/src/fake.rs`) first. On a real camera,
   take a `cdb props --json` snapshot, change only documented settings, undo them, and
   compare snapshots. Never delete files from its cards.
 - Do not commit data from a real camera before removing serial numbers and text values.
@@ -176,7 +176,7 @@ cargo build --release
 Use `cargo test --all-targets --all-features` for focused iteration. Hooks run
 rustfmt, Clippy autofixes, Clippy with warnings denied, and cargo-llvm-cov with
 all targets/features and an 80% line coverage gate. Keep entry points thin:
-`src/main.rs` and `src/bin/` are excluded from the coverage gate. Preserve the
+`src/main.rs` and `src/bin/` of each crate are excluded from the coverage gate. Preserve the
 unsafe-code prohibition, enabled lint groups and cognitive complexity limit of 15.
 Commit proptest regression cases so failures are replayed.
 
