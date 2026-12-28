@@ -67,9 +67,12 @@ jobs:
             fail-fast: false
             matrix:
                 include:
+                    # `native` does not suit these virtual machines: this one hides instructions
+                    # that every Mac has, and the cryptography of the SSH library then refuses to
+                    # build.
                     - os: macos-26
-                      cpu: native
-                    # The compiler sees instructions there that this virtual machine cannot run.
+                      cpu: apple-m1
+                    # Here the compiler sees instructions that the machine cannot run.
                     - os: windows-2025
                       cpu: x86-64-v2
         runs-on: ${{ matrix.os }}
