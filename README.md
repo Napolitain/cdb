@@ -106,6 +106,7 @@ src/ptp.rs      generic PTP: datasets, containers, sessions
 src/sony.rs     Sony extension: handshake and properties
 src/settings.rs named settings: labels, planning and applying changes
 src/config.rs   configuration files
+src/editor.rs   what every front end does: change, undo, use files, shoot, tether
 src/capture.rs  taking photos and copying them
 src/capture/pixel_shift.rs  taking a Pixel Shift burst
 src/watch.rs    detecting property changes

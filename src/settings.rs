@@ -84,6 +84,13 @@ pub fn by_code(code: u16) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.code == code)
 }
 
+/// Describes the current value of a setting, if the camera has it.
+#[must_use]
+pub fn current(properties: &Properties, name: &str) -> Option<String> {
+    let setting = find(name)?;
+    Some(setting.format(&properties.get(setting.code)?.current))
+}
+
 impl Setting {
     /// Describes `value`. A value without a documented meaning becomes `#` and its
     /// number, which is also accepted as input.

@@ -14,12 +14,13 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{Value as Json, json};
 
 use crate::{
-    capture::{self, Saved},
+    capture::Saved,
     config::Config,
+    editor::{Editor, Observer, Report, Shoot},
     history::History,
     learn::{self, Learned},
     ptp::{DeviceInfo, Error, Result, Session, Value, Wire},
-    settings::{self, Change, Outcome, SETTINGS, Setting},
+    settings::{self, Change, SETTINGS, Setting},
     sony::{self, Access, Capabilities, Choices, Properties, Property},
     usb::{self, Listing},
     watch::{self, Event},
@@ -199,6 +200,19 @@ struct ShootArgs {
     pixel_shift: bool,
 }
 
+impl ShootArgs {
+    fn request(&self) -> Shoot {
+        Shoot {
+            directory: self.directory.clone(),
+            count: self.count,
+            every: Duration::from_secs(self.every),
+            with: self.with.clone(),
+            only_computer: self.only_computer,
+            pixel_shift: self.pixel_shift,
+        }
+    }
+}
+
 /// Runs the command line and reports failures on stderr.
 #[must_use]
 pub fn main() -> ExitCode {
@@ -243,7 +257,7 @@ fn run(cli: &Cli, home: &Path, input: &mut impl BufRead, out: &mut impl Write) -
         Command::History => return show_history(home, cli.json, out),
         Command::Preset(PresetCommand::List) => return list_presets(home, out),
         Command::Preset(PresetCommand::Show { name }) => {
-            write!(out, "{}", load(&preset_path(home, name)?)?.render())?;
+            write!(out, "{}", Config::load(&preset_path(home, name)?)?.render())?;
             return Ok(());
         }
         _ => {}
@@ -359,40 +373,49 @@ fn answer<W: Wire>(
         _ => {}
     }
     let properties = sony::properties(session)?;
-    let mut editor = Editor {
-        session,
-        info: &info,
-        properties: &properties,
-        history: History::new(home),
-        as_json: cli.json,
-    };
     match &cli.command {
         Command::Props(args) => props(&properties, &learned, args, cli.json, out),
         Command::Get { names } => get(&properties, names, cli.json, out),
         Command::Explain { name } => explain(&properties, name, cli.json, out),
+        Command::Config(ConfigCommand::Export { file }) => export(session, &properties, file, out),
+        command => {
+            let mut editor = Editor::new(session, &info, &properties, home);
+            edit(&mut editor, command, home, cli.json, out)
+        }
+    }
+}
+
+/// Runs a command that changes settings, saves them or takes photos.
+fn edit<W: Wire>(
+    editor: &mut Editor<'_, W>,
+    command: &Command,
+    home: &Path,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut view = View { as_json, out };
+    match command {
         Command::Set {
             assignments,
             dry_run,
-        } => editor.change(assignments, *dry_run, out),
-        Command::Undo { dry_run } => editor.undo(*dry_run, out),
+        } => view.finish(editor.change(assignments, *dry_run)?),
+        Command::Undo { dry_run } => view.finish(editor.undo(*dry_run)?),
+        Command::Shoot(args) => editor.shoot(&args.request(), &interrupted, &mut view),
+        Command::Tether { directory, seconds } => {
+            let limit = seconds.map(Duration::from_secs);
+            editor.tether(directory, limit, &interrupted, &mut view)
+        }
         Command::Config(ConfigCommand::Save { file }) => {
             if file.exists() {
-                load(file)?; // Refuse to overwrite anything but a configuration.
+                Config::load(file)?; // Refuse to overwrite anything but a configuration.
             }
-            editor.save(&[], file, out)
+            save(editor, &[], file, view.out)
         }
-        Command::Shoot(args) => editor.shoot(args, out),
-        Command::Tether { directory, seconds } => {
-            editor.prepare_photos(directory, out)?;
-            let limit = seconds.map(Duration::from_secs);
-            tether(editor.session, directory, limit, cli.json, out)
+        Command::Config(ConfigCommand::Diff { file }) => {
+            view.finish(editor.match_file(file, true)?)
         }
-        Command::Config(ConfigCommand::Export { file }) => {
-            export(editor.session, &properties, file, out)
-        }
-        Command::Config(ConfigCommand::Diff { file }) => editor.match_file(file, true, out),
         Command::Config(ConfigCommand::Apply { file, dry_run }) => {
-            editor.match_file(file, *dry_run, out)
+            view.finish(editor.match_file(file, *dry_run)?)
         }
         Command::Preset(PresetCommand::Save {
             name,
@@ -405,190 +428,103 @@ fn answer<W: Wire>(
                     "preset \"{name}\" exists; use --replace to overwrite it"
                 )));
             }
-            editor.save(settings, &path, out)
+            save(editor, settings, &path, view.out)
         }
         Command::Preset(PresetCommand::Apply { name, dry_run }) => {
-            editor.match_file(&preset_path(home, name)?, *dry_run, out)
+            view.finish(editor.match_file(&preset_path(home, name)?, *dry_run)?)
         }
-        // Handled before a camera is needed.
+        // Handled earlier.
         Command::Devices
         | Command::Info
         | Command::Watch { .. }
         | Command::Learn
+        | Command::Props(_)
+        | Command::Get { .. }
+        | Command::Explain { .. }
         | Command::History
+        | Command::Config(ConfigCommand::Export { .. })
         | Command::Preset(PresetCommand::List | PresetCommand::Show { .. }) => Ok(()),
     }
 }
 
-/// The setting for where photos go: the cards, the computer or both.
-const SAVE_TO: &str = "save-to";
-
-/// Commands that compare or change settings on an open camera.
-struct Editor<'a, W> {
-    session: &'a mut Session<W>,
-    info: &'a DeviceInfo,
-    properties: &'a Properties,
-    history: History,
+/// Prints what an [`Editor`] does.
+struct View<'a, O> {
     as_json: bool,
+    out: &'a mut O,
 }
 
-impl<W: Wire> Editor<'_, W> {
-    fn change(
-        &mut self,
-        wanted: &[(String, String)],
-        dry_run: bool,
-        out: &mut impl Write,
-    ) -> Result<()> {
-        let outcome = self.apply(wanted, dry_run, out)?;
-        self.history.record(&self.info.serial, &outcome.applied)?;
-        finish(&outcome)
-    }
-
-    /// Applies what differs and reports it. Records nothing, except when the
-    /// connection fails halfway, because then the changes would be forgotten.
-    fn apply(
-        &mut self,
-        wanted: &[(String, String)],
-        dry_run: bool,
-        out: &mut impl Write,
-    ) -> Result<Outcome> {
-        let changes = settings::plan(self.properties, wanted).map_err(|error| failure(&error))?;
-        let mut outcome = Outcome::default();
-        if dry_run || changes.is_empty() {
-            self.report(&changes, &outcome, out)?;
-            return Ok(outcome);
-        }
-        if let Err(error) = settings::apply(self.session, &changes, &mut outcome) {
-            self.history.record(&self.info.serial, &outcome.applied)?;
-            self.report(&outcome.applied, &outcome, out)?;
-            return Err(error);
-        }
-        self.report(&outcome.applied, &outcome, out)?;
-        Ok(outcome)
-    }
-
-    fn report(&self, changes: &[Change], outcome: &Outcome, out: &mut impl Write) -> Result<()> {
+impl<O: Write> Observer for View<'_, O> {
+    fn changed(&mut self, report: &Report) -> io::Result<()> {
         if self.as_json {
-            let failed = outcome.failed.iter().map(|failed| {
-                let mut json = change_json(&failed.change);
-                json["reason"] = Json::from(failed.reason.as_str());
-                json
-            });
-            return print_json(
-                &json!({
-                    "changes": changes.iter().map(change_json).collect::<Json>(),
-                    "failed": failed.collect::<Json>(),
-                }),
-                out,
-            );
+            return writeln!(self.out, "{:#}", report_json(report));
         }
-        for Change { name, from, to } in changes {
-            writeln!(out, "{name}: {from} -> {to}")?;
+        for Change { name, from, to } in &report.changes {
+            writeln!(self.out, "{name}: {from} -> {to}")?;
         }
-        for failed in &outcome.failed {
+        for failed in &report.failed {
             let Change { name, from, to } = &failed.change;
-            writeln!(out, "{name}: {from} -> {to} FAILED: {}", failed.reason)?;
+            writeln!(self.out, "{name}: {from} -> {to} FAILED: {}", failed.reason)?;
         }
-        if changes.is_empty() && outcome.failed.is_empty() {
-            writeln!(out, "nothing to change")?;
+        if report.changes.is_empty() && report.failed.is_empty() {
+            writeln!(self.out, "nothing to change")?;
         }
         Ok(())
     }
 
-    /// Makes sure photos go both to the cards and to the computer, so that a lost
-    /// connection cannot lose one, and that the directory exists.
-    fn prepare_photos(&mut self, directory: &Path, out: &mut impl Write) -> Result<()> {
-        fs::create_dir_all(directory)?;
-        let both = [(SAVE_TO.to_owned(), "both".to_owned())];
-        if get_setting(self.properties, SAVE_TO).as_deref() == Some("both") {
-            return Ok(());
+    fn ready(&mut self) -> io::Result<()> {
+        if !self.as_json {
+            writeln!(self.out, "Ready. Take photos on the camera; Ctrl-C stops.")?;
         }
-        self.change(&both, false, out)
+        self.out.flush()
     }
 
-    fn shoot(&mut self, args: &ShootArgs, out: &mut impl Write) -> Result<()> {
-        // Checked again before each press, but this comes before any change.
-        capture::pixel_shift::expect(self.properties, args.pixel_shift)?;
-        let directory = &args.directory;
-        let mut with = args.with.clone();
-        if args.only_computer {
-            if with.iter().any(|(name, _)| name == SAVE_TO) {
-                return Err(failure("use either --only-computer or --with save-to"));
-            }
-            fs::create_dir_all(directory)?;
-            with.push((SAVE_TO.to_owned(), "computer".to_owned()));
+    fn saved(&mut self, photo: &Saved) -> io::Result<()> {
+        let path = photo.path.display();
+        if self.as_json {
+            let json = json!({"file": path.to_string(), "bytes": photo.bytes});
+            writeln!(self.out, "{json}")?;
         } else {
-            self.prepare_photos(directory, out)?;
+            let tenths = photo.bytes / 100_000;
+            writeln!(self.out, "{path}  ({}.{} MB)", tenths / 10, tenths % 10)?;
         }
-        let as_json = self.as_json;
-        let mut take = |session: &mut Session<W>| {
-            if args.pixel_shift {
-                shoot_burst(session, directory, as_json, out)
-            } else {
-                let every = Duration::from_secs(args.every);
-                shoot(session, directory, args.count, every, as_json, out)
-            }
-        };
-        if with.is_empty() {
-            take(self.session)
-        } else {
-            settings::during(self.session, &with, take)
-        }
+        self.out.flush()
     }
+}
 
-    fn undo(&mut self, dry_run: bool, out: &mut impl Write) -> Result<()> {
-        let mut entries = self.history.entries()?;
-        let index = entries
-            .iter()
-            .rposition(|entry| entry.serial == self.info.serial)
-            .ok_or_else(|| failure("nothing to undo for this camera"))?;
-        let wanted: Vec<_> = entries[index]
-            .changes
-            .iter()
-            .map(|change| (change.name.clone(), change.from.clone()))
-            .collect();
-        let outcome = self.apply(&wanted, dry_run, out)?;
-        if dry_run {
-            return Ok(());
-        }
-        // Keep what could not be undone, so it can be tried again.
-        entries[index]
-            .changes
-            .retain(|change| outcome.failed.iter().any(|f| f.change.name == change.name));
-        if entries[index].changes.is_empty() {
-            entries.remove(index);
-        }
-        self.history.replace(&entries)?;
-        finish(&outcome)
+impl<O: Write> View<'_, O> {
+    /// Prints a report, then fails if something in it did.
+    fn finish(&mut self, report: Report) -> Result<()> {
+        self.changed(&report)?;
+        report.result()
     }
+}
 
-    fn save(&self, only: &[String], path: &Path, out: &mut impl Write) -> Result<()> {
-        let config = Config::capture(&self.info.model, self.properties, only)?;
-        if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        fs::write(path, config.render())?;
-        writeln!(
-            out,
-            "saved {} settings to {}",
-            config.settings.len(),
-            path.display()
-        )?;
-        Ok(())
-    }
+fn report_json(report: &Report) -> Json {
+    let failed = report.failed.iter().map(|failed| {
+        let mut json = change_json(&failed.change);
+        json["reason"] = Json::from(failed.reason.as_str());
+        json
+    });
+    json!({
+        "changes": report.changes.iter().map(change_json).collect::<Json>(),
+        "failed": failed.collect::<Json>(),
+    })
+}
 
-    fn match_file(&mut self, path: &Path, dry_run: bool, out: &mut impl Write) -> Result<()> {
-        let config = load(path)?;
-        if config.camera != self.info.model {
-            return Err(failure(&format!(
-                "{} is for {}, but this camera is {}",
-                path.display(),
-                config.camera,
-                self.info.model
-            )));
-        }
-        self.change(&config.settings, dry_run, out)
-    }
+fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
+/// Writes a configuration file and says so.
+fn save<W: Wire>(
+    editor: &Editor<'_, W>,
+    only: &[String],
+    path: &Path,
+    out: &mut impl Write,
+) -> Result<()> {
+    let count = editor.save(only, path)?;
+    writeln!(out, "saved {count} settings to {}", path.display())?;
+    Ok(())
 }
 
 /// Copies the camera's settings file, never overwriting an existing file.
@@ -606,21 +542,8 @@ fn export<W: Wire>(
     Ok(())
 }
 
-fn finish(outcome: &Outcome) -> Result<()> {
-    match outcome.failed.len() {
-        0 => Ok(()),
-        count => Err(failure(&format!("{count} settings were not changed"))),
-    }
-}
-
 fn change_json(change: &Change) -> Json {
     json!({"name": change.name, "from": change.from, "to": change.to})
-}
-
-fn load(path: &Path) -> Result<Config> {
-    fs::read_to_string(path)
-        .and_then(|text| Config::parse(&text))
-        .map_err(|error| failure(&format!("{}: {error}", path.display())))
 }
 
 fn preset_path(home: &Path, name: &str) -> Result<PathBuf> {
@@ -806,84 +729,6 @@ fn show_info(
     writeln!(out, "Properties  {}", capabilities.properties.len())?;
     writeln!(out, "Controls    {}", capabilities.controls.len())?;
     Ok(())
-}
-
-fn get_setting(properties: &Properties, name: &str) -> Option<String> {
-    let (setting, property) = lookup(properties, name).ok()?;
-    Some(setting.format(&property.current))
-}
-
-fn show_photo(photo: &Saved, as_json: bool, out: &mut impl Write) -> io::Result<()> {
-    let path = photo.path.display();
-    if as_json {
-        let json = json!({"file": path.to_string(), "bytes": photo.bytes});
-        writeln!(out, "{json}")?;
-    } else {
-        let tenths = photo.bytes / 100_000;
-        writeln!(out, "{path}  ({}.{} MB)", tenths / 10, tenths % 10)?;
-    }
-    out.flush()
-}
-
-fn shoot<W: Wire>(
-    session: &mut Session<W>,
-    directory: &Path,
-    count: u32,
-    every: Duration,
-    as_json: bool,
-    out: &mut impl Write,
-) -> Result<()> {
-    let start = Instant::now();
-    for index in 0..count {
-        let due = every * index;
-        while start.elapsed() < due && !INTERRUPTED.load(Ordering::Relaxed) {
-            thread::sleep(capture::LOOK_INTERVAL.min(due.saturating_sub(start.elapsed())));
-        }
-        if INTERRUPTED.load(Ordering::Relaxed) {
-            break;
-        }
-        capture::shoot(session, directory, &mut |photo| {
-            show_photo(&photo, as_json, out)
-        })?;
-    }
-    Ok(())
-}
-
-fn shoot_burst<W: Wire>(
-    session: &mut Session<W>,
-    directory: &Path,
-    as_json: bool,
-    out: &mut impl Write,
-) -> Result<()> {
-    let stopped = || INTERRUPTED.load(Ordering::Relaxed);
-    capture::pixel_shift::shoot(session, directory, &stopped, &mut |photo| {
-        show_photo(&photo, as_json, out)
-    })
-}
-
-/// Copies new photos until the limit, Ctrl-C or an error.
-fn tether<W: Wire>(
-    session: &mut Session<W>,
-    directory: &Path,
-    limit: Option<Duration>,
-    as_json: bool,
-    out: &mut impl Write,
-) -> Result<()> {
-    if !as_json {
-        writeln!(out, "Ready. Take photos on the camera; Ctrl-C stops.")?;
-        out.flush()?;
-    }
-    let start = Instant::now();
-    loop {
-        capture::copy_ready(session, directory, &mut |photo| {
-            show_photo(&photo, as_json, out)
-        })?;
-        let over = limit.is_some_and(|limit| start.elapsed() >= limit);
-        if over || INTERRUPTED.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        thread::sleep(capture::LOOK_INTERVAL);
-    }
 }
 
 /// Prints changes until the limit, Ctrl-C or an error.

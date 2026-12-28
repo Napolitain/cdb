@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod cli;
 pub mod config;
+pub mod editor;
 #[cfg(test)]
 mod fake;
 pub mod history;

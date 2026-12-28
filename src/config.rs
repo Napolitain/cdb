@@ -1,6 +1,6 @@
 //! Configuration files: camera settings as plain, diffable TOML.
 
-use std::{fmt::Write as _, io};
+use std::{fmt::Write as _, fs, io, path::Path};
 
 use crate::{
     settings::{self, SETTINGS},
@@ -51,6 +51,16 @@ impl Config {
             camera: camera.to_owned(),
             settings: captured,
         })
+    }
+
+    /// Reads a configuration file.
+    ///
+    /// # Errors
+    /// Fails if the file cannot be read or is not a valid configuration.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        fs::read_to_string(path)
+            .and_then(|text| Self::parse(&text))
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
     }
 
     /// Reads a configuration file's text.

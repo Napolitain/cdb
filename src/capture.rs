@@ -37,7 +37,7 @@ const FOCUS_TIME: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 10
 /// How long a photo may take to arrive, besides its exposure.
 const ARRIVAL_TIME: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 10_000 });
 /// Pause between looks at the camera.
-pub const LOOK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 100 });
+const LOOK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 100 });
 
 /// A photo copied to the computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +203,53 @@ pub fn shoot<W: Wire>(
                 "the camera took no photo, probably because it could not focus: check the lens \
                  cap, or use `cdb set focus-mode=manual`",
             ));
+        }
+        thread::sleep(LOOK_INTERVAL);
+    }
+}
+
+/// Takes `count` photos, `every` so often, until `stopped` says so.
+///
+/// # Errors
+/// Fails as [`shoot`] does.
+pub fn shoot_series<W: Wire>(
+    session: &mut Session<W>,
+    directory: &Path,
+    count: u32,
+    every: Duration,
+    stopped: &impl Fn() -> bool,
+    saved: &mut impl FnMut(Saved) -> io::Result<()>,
+) -> Result<()> {
+    let start = Instant::now();
+    for index in 0..count {
+        let due = every * index;
+        while start.elapsed() < due && !stopped() {
+            thread::sleep(LOOK_INTERVAL.min(due.saturating_sub(start.elapsed())));
+        }
+        if stopped() {
+            break;
+        }
+        shoot(session, directory, saved)?;
+    }
+    Ok(())
+}
+
+/// Copies new photos until `stopped` says so or the time is over. It looks at least once.
+///
+/// # Errors
+/// Fails as [`copy_ready`] does.
+pub fn copy_until<W: Wire>(
+    session: &mut Session<W>,
+    directory: &Path,
+    limit: Option<Duration>,
+    stopped: &impl Fn() -> bool,
+    saved: &mut impl FnMut(Saved) -> io::Result<()>,
+) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        copy_ready(session, directory, saved)?;
+        if limit.is_some_and(|limit| start.elapsed() >= limit) || stopped() {
+            return Ok(());
         }
         thread::sleep(LOOK_INTERVAL);
     }

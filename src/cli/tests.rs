@@ -617,3 +617,35 @@ fn a_pixel_shift_burst_cannot_be_repeated() {
         assert!(Cli::try_parse_from(arguments).is_err(), "{option}");
     }
 }
+
+#[test]
+fn tether_says_when_it_is_ready() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().to_string_lossy().into_owned();
+    let arguments = ["tether", &directory, "--seconds", "0"];
+    let (output, result) = run_in(home.path(), &mut FakeCamera::a7r5(), &arguments);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        output,
+        "save-to: computer -> both\nReady. Take photos on the camera; Ctrl-C stops.\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn changes_are_reported_as_json() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    camera.ignore = Some(0xD21E);
+    let arguments = ["set", "iso=800", "aperture=4", "--json"];
+    let (output, result) = run_in(home.path(), &mut camera, &arguments);
+    assert!(result.is_err());
+    let json: Json = serde_json::from_str(&output).unwrap_or_default();
+    assert_eq!(
+        json["changes"],
+        serde_json::json!([{"name": "aperture", "from": "2.8", "to": "4"}])
+    );
+    assert_eq!(json["failed"][0]["name"], "iso");
+    assert!(json["failed"][0]["reason"].is_string());
+    Ok(())
+}
