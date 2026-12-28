@@ -102,7 +102,7 @@ and `watch` show. They never make a property writable.
   (`crates/libcdb/src/safety.rs`).
 - **Platforms:** Linux, macOS and Windows, with macOS developed first. There is also an app
   for [Android](#android-app).
-- **Transport:** USB first, Wi-Fi (PTP/IP) later.
+- **Transport:** USB. [Wi-Fi](#wi-fi) is an experiment that is not built in by default.
 
 See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit policies.
 
@@ -122,15 +122,40 @@ crates/libcdb/         library, for any front end
   src/fake.rs          simulated A7R V for tests (feature `fake` for other crates)
   src/usb.rs           USB transport
   src/net.rs           PTP over a network, experimental (feature `wifi`, off by default)
+  src/net/ssh.rs       SSH tunnel to the camera
+  src/net/known.rs     cameras that were trusted
   src/usb/list.rs      finding cameras (not on Android, where the system does)
   src/usb/macos.rs     taking the camera from the photo import of macOS
 crates/cdb/            command line
   src/cli.rs           parsing and printing
+  src/cli/wifi.rs      trusting and opening a camera over the network (feature `wifi`)
   src/main.rs          binary (keep it thin, excluded from coverage and mutation)
 crates/*/tests/        integration tests
 android/bridge/        lets the app use the library (Rust and UniFFI, own workspace)
 android/app/           Android app (Kotlin)
 ```
+
+## Wi-Fi
+
+Experimental, and **not yet tried with a real camera**, only with the simulated one. It is left
+out unless you ask for it when building:
+
+```sh
+cargo build --release                            # USB only
+cargo build --release -p cdb --features wifi     # USB and Wi-Fi
+
+cdb --wifi 192.168.1.5 get iso                   # the camera's address
+```
+
+Every command then works as over USB, except `devices` and `shoot --only-computer`. The
+connection always goes through SSH, so switch on Access Authen. in the camera's network menu.
+Pairing without SSH is not supported.
+
+The first time, cdb shows the camera's fingerprint. Compare it with the one under Access Authen.
+Info: that proves that you reached your camera, and no password is sent before. cdb remembers the
+fingerprint and the user name in `~/.cdb/wifi.toml`, but never the password, which it asks for each
+time. If the camera gets a new fingerprint, such as after a reset, cdb refuses it until you
+remove its entry there.
 
 ## Android app
 

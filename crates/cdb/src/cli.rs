@@ -39,6 +39,10 @@ struct Cli {
     /// Camera to use, as shown by `cdb devices`
     #[arg(short, long, global = true, value_name = "ID")]
     device: Option<String>,
+    /// Use the camera at this network address, through SSH. Experimental
+    #[cfg(feature = "wifi")]
+    #[arg(long, global = true, value_name = "ADDRESS", conflicts_with = "device")]
+    wifi: Option<String>,
     /// Print JSON
     #[arg(long, global = true)]
     json: bool,
@@ -262,6 +266,12 @@ fn run(cli: &Cli, home: &Path, input: &mut impl BufRead, out: &mut impl Write) -
             return Ok(());
         }
         _ => {}
+    }
+    #[cfg(feature = "wifi")]
+    if let Some(address) = &cli.wifi {
+        wifi::check(&cli.command)?;
+        let connection = wifi::open(address, home, input)?;
+        return query(connection, cli, home, input, out);
     }
     let cameras = usb::cameras()?;
     let listings: Vec<Listing> = cameras.iter().map(usb::Camera::listing).collect();
@@ -915,6 +925,9 @@ fn print_json(value: &Json, out: &mut impl Write) -> Result<()> {
     writeln!(out, "{value:#}")?;
     Ok(())
 }
+
+#[cfg(feature = "wifi")]
+mod wifi;
 
 #[cfg(test)]
 mod tests;

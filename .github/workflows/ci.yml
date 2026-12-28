@@ -79,4 +79,7 @@ jobs:
 
             - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+            - name: Without optional features
+              run: cargo check --locked
+
             - run: cargo test --locked --all-targets --all-features
