@@ -1,0 +1,6 @@
+[advisories]
+# Every known vulnerability fails, and so does every library with unsafe behavior, also one that
+# we only use indirectly. That a library is no longer maintained only matters here for those we
+# chose ourselves: UniFFI needs such a one while building.
+unsound = "all"
+unmaintained = "workspace"
