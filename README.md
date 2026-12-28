@@ -50,12 +50,13 @@ debug mode, network, USB power, date, file numbering or card formatting. A
 value shown as `#9` has no documented meaning yet.
 
 `shoot` and `tether` first set the camera to save photos both on its cards and on the
-computer. The camera's own default while connected can be the computer only. With
-autofocus, the camera takes no photo until it finds focus.
+computer, and leave it so: no photo depends on a cable or on another disk. The camera's own
+default while connected can be the computer only. With autofocus, the camera takes no photo
+until it finds focus.
 
-`shoot --only-computer` leaves the cards alone, and puts the setting back afterwards. It is
-for tests that can be repeated: a photo that is not copied, such as after a pulled cable or
-on a full disk, is lost.
+`shoot --only-computer` leaves the cards alone. Afterwards it puts the setting back, or on both
+if it was the computer only. It is for tests that can be repeated: a photo that is not copied,
+such as after a pulled cable or on a full disk, is lost.
 
 `shoot --with mode=manual shutter-speed=10s` uses settings for those photos only, and
 then puts everything back. This also works for the mode, whatever the dial says.

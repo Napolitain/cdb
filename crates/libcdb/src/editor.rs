@@ -238,6 +238,10 @@ impl<'a, W: Wire> Editor<'a, W> {
             if with.iter().any(|(name, _)| name == SAVE_TO) {
                 return Err(failure("use either --only-computer or --with save-to"));
             }
+            if settings::current(self.properties, SAVE_TO).as_deref() == Some("computer") {
+                // This is what is put back afterwards, so that later photos are on the cards.
+                self.prepare_photos(directory, observer)?;
+            }
             fs::create_dir_all(directory)?;
             with.push((SAVE_TO.to_owned(), "computer".to_owned()));
         } else {

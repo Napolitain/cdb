@@ -518,6 +518,21 @@ fn only_the_computer_gets_photos_if_asked_and_the_setting_is_put_back() -> io::R
 }
 
 #[test]
+fn a_camera_that_saved_to_the_computer_only_keeps_later_photos_on_the_cards() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let directory = home.path().to_string_lossy().into_owned();
+    let mut camera = FakeCamera::a7r5();
+    camera.property(0xD222).current = Value::Unsigned(0x1);
+    camera.exposures = vec![vec![("A.HIF".to_owned(), vec![1; 10])]].into();
+    let arguments = ["shoot", &directory, "--only-computer"];
+    let (output, result) = run_in(home.path(), &mut camera, &arguments);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(output.contains("save-to: computer -> both"), "{output}");
+    assert_eq!(camera.property(0xD222).current, Value::Unsigned(0x11));
+    Ok(())
+}
+
+#[test]
 fn nothing_is_shot_if_the_place_for_photos_is_unclear_or_refused() -> io::Result<()> {
     let home = tempfile::tempdir()?;
     let directory = home.path().to_string_lossy().into_owned();
