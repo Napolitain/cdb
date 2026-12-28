@@ -52,9 +52,9 @@ jobs:
             - name: Android SDK
               run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
 
-            - name: App and lint
+            - name: App, tests and lint
               working-directory: android
-              run: ./gradlew --console=plain :app:assembleDebug :app:lintDebug
+              run: ./gradlew --console=plain :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
     platforms:
         strategy:

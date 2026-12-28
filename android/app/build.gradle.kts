@@ -3,6 +3,7 @@ import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -22,6 +23,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint {
         abortOnError = true
         warningsAsErrors = true
@@ -35,6 +38,17 @@ android {
 dependencies {
     // Needed by the Kotlin code that UniFFI writes.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.activity:activity-compose:1.13.1")
+
+    // Draws the screens on a computer.
+    testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
 }
 
 /** Compiles the Rust bridge and writes its Kotlin side. Cargo decides what is out of date. */

@@ -11,7 +11,6 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.Looper
-import android.text.format.Formatter
 import io.github.napolitain.cdb.bridge.Camera
 import io.github.napolitain.cdb.bridge.CameraException
 import io.github.napolitain.cdb.bridge.Observer
@@ -21,18 +20,32 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 
+/** What a message offers to do about itself. */
+enum class Remedy { UNDO, FOCUS_BY_HAND, ASK_AGAIN }
+
+/** A message to the person. A new one is shown even if it says the same. */
+class Notice(val text: String, val remedy: Remedy? = null)
+
 /** What the screen shows. */
 data class State(
-    val status: String,
-    val message: String = "",
-    val connected: Boolean = false,
+    /** Model of the connected camera. */
+    val model: String? = null,
+    val connecting: Boolean = false,
     /** A request is running. */
     val busy: Boolean = false,
     /** Photos are being taken or copied, which must go on in the background. */
     val working: Boolean = false,
     val tethering: Boolean = false,
     val settings: List<Setting> = emptyList(),
-)
+    /** Photos from this camera, newest first. */
+    val photos: List<Photo> = emptyList(),
+    val notice: Notice? = null,
+) {
+    val connected get() = model != null
+
+    /** The setting, if this camera has it. */
+    fun setting(name: String) = settings.firstOrNull { it.name == name }
+}
 
 /**
  * The one connected camera, shared by the screen and the service. Requests to it run one after
@@ -52,10 +65,11 @@ class CameraHost(private val context: Context) {
     // Used on the main thread only.
     private var device: UsbDevice? = null
     private var asked = false
+    private var next: Pair<String, String>? = null
 
     @Volatile private var stop = false
 
-    var state = State(context.getString(R.string.no_camera))
+    var state = State()
         private set(value) {
             field = value
             listeners.toList().forEach { it(value) }
@@ -92,9 +106,9 @@ class CameraHost(private val context: Context) {
         if (askAgain || found != device) asked = false
         device = found
         when {
-            found == null -> state = State(context.getString(R.string.no_camera))
+            found == null -> state = State(photos = state.photos)
             usb.hasPermission(found) -> connect(found)
-            asked -> state = State(context.getString(R.string.not_allowed))
+            asked -> say(Notice(context.getString(R.string.not_allowed), Remedy.ASK_AGAIN))
             else -> {
                 asked = true
                 val answer = Intent(ALLOWED).setPackage(context.packageName)
@@ -107,7 +121,7 @@ class CameraHost(private val context: Context) {
         (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
 
     private fun connect(device: UsbDevice) {
-        state = State(context.getString(R.string.connecting), busy = true)
+        state = State(connecting = true, busy = true, photos = state.photos)
         run {
             // The interface is claimed by the library, not here.
             val opened = usb.openDevice(device) ?: throw IOException("Android could not open the camera")
@@ -116,11 +130,12 @@ class CameraHost(private val context: Context) {
             camera = connected
             val problem = Gallery.addAll(context, photos)
             val settings = connected.settings()
+            val newest = Gallery.newest(context, SHOWN)
             main.post {
                 // It can have been unplugged meanwhile.
                 if (this.device == device) {
-                    val status = context.getString(R.string.connected, connected.model())
-                    state = State(status, problem.orEmpty(), connected = true, settings = settings)
+                    val notice = problem?.let { Notice(it) }
+                    state = State(connected.model(), settings = settings, photos = newest, notice = notice)
                 }
             }
         }
@@ -141,41 +156,49 @@ class CameraHost(private val context: Context) {
         val connected = camera != null
         if (!connected) release()
         val message = problem.message.orEmpty()
+        val focus = message.contains(NO_FOCUS)
+        val notice = if (focus) Notice(context.getString(R.string.no_focus), Remedy.FOCUS_BY_HAND) else Notice(message)
         main.post {
+            next = null
             state = if (connected) {
-                state.copy(message = message, busy = false, working = false, tethering = false)
+                state.copy(notice = notice, busy = false, working = false, tethering = false)
             } else {
-                State(context.getString(R.string.no_camera), message)
+                State(photos = state.photos, notice = notice)
             }
         }
     }
 
     /** Runs a request on the connected camera and reads its settings again afterwards. */
-    private fun ask(before: State, request: (Camera) -> String?) {
+    private fun ask(before: State, request: (Camera) -> Notice?) {
         if (!state.connected || state.busy) return
         state = before.copy(busy = true)
         run {
             val camera = camera ?: throw IOException(context.getString(R.string.unplugged))
-            val message = request(camera)
+            val notice = request(camera)
             val settings = camera.settings()
             main.post {
                 state = state.copy(
-                    message = message ?: state.message, settings = settings,
+                    notice = notice ?: state.notice, settings = settings,
                     busy = false, working = false, tethering = false,
                 )
+                next?.let { (name, value) -> change(name, value) }
             }
         }
     }
 
     fun refresh() = ask(state) { null }
 
-    fun change(name: String, value: String) = ask(state) { describe(it.change(name, value)) }
+    /** Changes a setting. While another request runs, only the last wish is remembered. */
+    fun change(name: String, value: String) {
+        next = if (state.busy && !state.working) name to value else null
+        ask(state) { describe(it.change(name, value), Remedy.UNDO) }
+    }
 
-    fun undo() = ask(state) { describe(it.undo()) }
+    fun undo() = ask(state) { describe(it.undo(), null) }
 
     fun shoot() {
         stop = false
-        ask(state.copy(message = context.getString(R.string.shooting), working = true)) {
+        ask(state.copy(notice = null, working = true)) {
             it.shoot(photos.path, copier)
             null
         }
@@ -184,7 +207,7 @@ class CameraHost(private val context: Context) {
 
     fun tether() {
         stop = false
-        ask(state.copy(working = true, tethering = true)) {
+        ask(state.copy(notice = null, working = true, tethering = true)) {
             it.tether(photos.path, copier)
             null
         }
@@ -204,7 +227,8 @@ class CameraHost(private val context: Context) {
     private fun disconnect() {
         stop = true
         device = null
-        state = State(context.getString(R.string.unplugged))
+        next = null
+        state = State(photos = state.photos)
         worker.execute { release() }
     }
 
@@ -220,37 +244,39 @@ class CameraHost(private val context: Context) {
         connection = null
     }
 
-    private fun say(message: String) {
-        main.post { state = state.copy(message = message) }
+    private fun say(notice: Notice) {
+        main.post { state = state.copy(notice = notice) }
     }
 
-    private fun describe(report: Report): String {
+    /** Says what changed, if anything did. */
+    private fun describe(report: Report, remedy: Remedy?): Notice? {
+        val problem = report.stopped ?: report.changes.firstNotNullOfOrNull { change ->
+            change.problem?.let { context.getString(R.string.unchanged, Names.of(change.name), it) }
+        }
+        if (problem != null) return Notice(problem)
+        if (report.changes.isEmpty()) return null
         val lines = report.changes.map {
-            val problem = it.problem
-            if (problem == null) {
-                context.getString(R.string.changed, it.name, it.from, it.to)
-            } else {
-                context.getString(R.string.unchanged, it.name, it.from, problem)
-            }
-        } + listOfNotNull(report.stopped)
-        return lines.ifEmpty { listOf(context.getString(R.string.nothing)) }.joinToString("\n")
+            val (from, to) = Names.value(it.name, it.from) to Names.value(it.name, it.to)
+            context.getString(R.string.changed, Names.of(it.name), from, to)
+        }
+        return Notice(lines.joinToString("\n"), remedy)
     }
 
     /** Puts photos in the gallery as they arrive. Called on the worker. */
     private val copier = object : Observer {
-        override fun changed(report: Report) = say(describe(report))
+        override fun changed(report: Report) {
+            describe(report, null)?.let(::say)
+        }
 
-        override fun ready() = say(context.getString(R.string.tethering))
+        override fun ready() = Unit
 
         override fun saved(path: String, bytes: ULong) {
-            val file = File(path)
-            try {
-                Gallery.add(context, file)
+            val photo = try {
+                Gallery.add(context, File(path))
             } catch (problem: IOException) {
                 throw CameraException.Failed(problem.message.orEmpty())
             }
-            val size = Formatter.formatShortFileSize(context, bytes.toLong())
-            say(context.getString(R.string.copied, file.name, size))
+            main.post { state = state.copy(photos = (listOf(photo) + state.photos).take(SHOWN)) }
         }
 
         override fun stopped() = stop
@@ -258,6 +284,10 @@ class CameraHost(private val context: Context) {
 
     companion object {
         private const val SONY = 0x054C
+        private const val SHOWN = 24
+
+        /** Part of the library's message when autofocus finds nothing. */
+        private const val NO_FOCUS = "could not focus"
         private const val ALLOWED = "io.github.napolitain.cdb.ALLOWED"
     }
 }

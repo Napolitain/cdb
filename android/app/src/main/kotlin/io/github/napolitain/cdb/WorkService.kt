@@ -53,7 +53,7 @@ class WorkService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.notification)
             .setContentTitle(getString(R.string.work))
-            .setContentText(state.message)
+            .setContentText(state.photos.firstOrNull()?.name)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -1,12 +1,18 @@
 package io.github.napolitain.cdb
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Size
 import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.IOException
+
+/** A photo in the phone's gallery. */
+data class Photo(val name: String, val bytes: Long, val uri: Uri)
 
 /** Moves photos from the app's own directory to the phone's gallery. */
 object Gallery {
@@ -17,7 +23,7 @@ object Gallery {
      * Copies [file] to the gallery and deletes it only when the copy is complete. If this
      * fails, the file stays, and [addAll] tries again later.
      */
-    fun add(context: Context, file: File) {
+    fun add(context: Context, file: File): Photo {
         val extension = file.extension.lowercase()
         val type = sony[extension] ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
         val values = ContentValues().apply {
@@ -47,7 +53,30 @@ object Gallery {
             resolver.delete(target, null, null)
             throw problem
         }
+        val photo = Photo(file.name, file.length(), target)
         file.delete()
+        return photo
+    }
+
+    /** The newest photos this app put in the gallery, newest first. */
+    fun newest(context: Context, count: Int): List<Photo> {
+        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
+        val where = "${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+        val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val order = "${MediaStore.MediaColumns._ID} DESC"
+        val rows = context.contentResolver.query(images, columns, where, arrayOf("$DIRECTORY/"), order) ?: return emptyList()
+        return rows.use {
+            generateSequence { if (it.moveToNext()) it else null }.take(count).map { row ->
+                Photo(row.getString(1).orEmpty(), row.getLong(2), ContentUris.withAppendedId(images, row.getLong(0)))
+            }.toList()
+        }
+    }
+
+    /** A picture of the photo at most this large, or null if the phone cannot read the format. */
+    fun picture(context: Context, photo: Photo, width: Int, height: Int): Bitmap? = try {
+        context.contentResolver.loadThumbnail(photo.uri, Size(width, height), null)
+    } catch (_: IOException) {
+        null
     }
 
     private fun copy(context: Context, file: File, target: Uri) {

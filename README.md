@@ -134,15 +134,22 @@ a 64-bit ARM processor and USB host mode.
 Connect the camera to the phone with a USB data cable, set to Remote Shooting, and allow the
 access. If another app such as the gallery opens first, close it.
 
+**Shoot** shows the last photo, a dial for aperture, shutter speed, ISO and exposure
+compensation, and the shutter button. Each change can be undone from its message. While
+**Tether** is on, photos taken with the camera's own button arrive on the phone. **Settings** lists
+everything else, with a search. The screens are written with Jetpack Compose.
+
 To build it, install the Android SDK with platform 37.2, build tools 37.0.0 and NDK
 30.0.16248370, and a JDK 21:
 
 ```sh
 rustup target add aarch64-linux-android
 cd android
-ANDROID_HOME=/path/to/sdk ./gradlew :app:assembleDebug :app:lintDebug
+ANDROID_HOME=/path/to/sdk ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The tests need no phone. They draw each screen to `android/app/build/screens`.
 
 `android/bridge` is not in the main workspace, so `cdb` gets none of its dependencies.
 
