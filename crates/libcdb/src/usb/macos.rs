@@ -20,22 +20,39 @@ const PAUSE: Duration = Duration::from_millis(100);
 pub fn take<T>(location: u32, interface: u8, open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut stopped = false;
     let free = || {
-        match holder(&interfaces()?, location, interface) {
-            Some(pid) => {
-                if program(pid)? != DAEMON || importing(&programs()?) {
-                    return Ok(false);
-                }
-                stop(pid)?;
-                stopped = true;
-            }
-            // It takes a moment until the camera can be opened after the service is gone.
-            None if stopped => {}
-            None => return Ok(false),
+        let pid = holder(&interfaces()?, location, interface);
+        let holder = pid.map(program).transpose()?;
+        match next(holder.as_deref(), &programs()?, stopped) {
+            Next::Stop => pid.map_or(Ok(()), stop)?,
+            Next::Wait => {}
+            Next::GiveUp => return Ok(false),
         }
+        stopped = true;
         thread::sleep(PAUSE);
         Ok(true)
     };
     retry(open, free)
+}
+
+/// What to do about a camera that cannot be opened.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Stop the program that holds it.
+    Stop,
+    /// Try again.
+    Wait,
+    GiveUp,
+}
+
+/// Decides from the path of the program that holds the camera, the running programs, and
+/// whether the service was `stopped` before.
+fn next(holder: Option<&str>, programs: &str, stopped: bool) -> Next {
+    match holder {
+        Some(DAEMON) if !importing(programs) => Next::Stop,
+        // It takes a moment until the camera can be opened after the service is gone.
+        None if stopped => Next::Wait,
+        _ => Next::GiveUp,
+    }
 }
 
 /// Calls `open` until it works, as long as `free` says that another try is worth it. The error
@@ -111,7 +128,9 @@ fn output(program: &str, arguments: &[&str]) -> io::Result<String> {
 mod tests {
     use std::{cell::Cell, io};
 
-    use super::{TRIES, holder, importing, interfaces, program, programs, retry};
+    use super::{
+        DAEMON, Next, TRIES, holder, importing, interfaces, next, program, programs, retry,
+    };
 
     const INTERFACES: &str = r#"+-o IOUSBHostInterface@1  <class IOUSBHostInterface, id 0x1>
     {
@@ -163,6 +182,17 @@ mod tests {
     }
 
     #[test]
+    fn only_the_service_is_stopped_and_only_when_idle() {
+        let importer = "/System/Applications/Photos.app/Contents/MacOS/Photos";
+        assert_eq!(next(Some(DAEMON), "/sbin/launchd", false), Next::Stop);
+        assert_eq!(next(Some(DAEMON), "/sbin/launchd", true), Next::Stop);
+        assert_eq!(next(Some(DAEMON), importer, false), Next::GiveUp);
+        assert_eq!(next(Some("/tmp/ptpcamerad"), "", true), Next::GiveUp);
+        assert_eq!(next(None, "", true), Next::Wait);
+        assert_eq!(next(None, "", false), Next::GiveUp);
+    }
+
+    #[test]
     fn opening_is_tried_again_only_while_that_helps() -> io::Result<()> {
         let opened = Cell::new(0);
         let open_at = |works: usize| {
@@ -193,7 +223,7 @@ mod tests {
 
     #[test]
     fn the_tools_of_the_system_answer() -> io::Result<()> {
-        interfaces()?;
+        interfaces()?; // Empty on a computer without USB devices.
         assert!(programs()?.contains("/sbin/launchd"));
         assert_eq!(program(1)?, "/sbin/launchd");
         Ok(())
