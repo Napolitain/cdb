@@ -30,6 +30,18 @@ jobs:
             - name: Hooks (pre-push)
               run: prek run --show-diff-on-failure --all-files --hook-stage pre-push
 
+    android:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@v7.0.1
+
+            - run: rustup target add aarch64-linux-android
+
+            - uses: Swatinem/rust-cache@v2.9.2
+
+            # Needs no Android NDK, because nothing is linked.
+            - run: cargo clippy --locked -p libcdb --all-features --target aarch64-linux-android -- -D warnings
+
     platforms:
         strategy:
             fail-fast: false

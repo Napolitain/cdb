@@ -94,7 +94,8 @@ and `watch` show. They never make a property writable.
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
   any PTP operation, and any write to a property, that is not on its allowlists
   (`crates/libcdb/src/safety.rs`).
-- **Platforms:** Linux, macOS and Windows, with macOS developed first.
+- **Platforms:** Linux, macOS and Windows, with macOS developed first. The library also
+  compiles for Android, but there is no app yet.
 - **Transport:** USB first, Wi-Fi (PTP/IP) later.
 
 See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit policies.
@@ -114,6 +115,7 @@ crates/libcdb/         library, for any front end
   src/history.rs       change history for undo
   src/fake.rs          simulated A7R V for tests (feature `fake` for other crates)
   src/usb.rs           USB transport
+  src/usb/list.rs      finding cameras (not on Android, where the system does)
 crates/cdb/            command line
   src/cli.rs           parsing and printing
   src/main.rs          binary (keep it thin, excluded from coverage and mutation)

@@ -26,7 +26,6 @@ use libcdb::{
     watch::{self, Event},
 };
 
-const SONY_VENDOR: u16 = 0x054C;
 const WATCH_INTERVAL: Duration = Duration::from_millis(200);
 /// Set by Ctrl-C, so that `watch` can close its session properly.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -267,7 +266,7 @@ fn run(cli: &Cli, home: &Path, input: &mut impl BufRead, out: &mut impl Write) -
     if matches!(cli.command, Command::Devices) {
         return devices(&listings, cli.json, out);
     }
-    let idle = usb::without_ptp(SONY_VENDOR)?;
+    let idle = usb::without_ptp(usb::SONY)?;
     let index = select(&listings, cli.device.as_deref(), &idle)?;
     let connection = cameras[index].open().map_err(|error| {
         failure(&format!(
@@ -311,7 +310,7 @@ fn select(cameras: &[Listing], id: Option<&str>, idle: &[(u16, u16)]) -> Result<
             ));
         }
     };
-    if cameras[index].vendor == SONY_VENDOR {
+    if cameras[index].vendor == usb::SONY {
         Ok(index)
     } else {
         Err(failure("only Sony cameras are supported so far"))
