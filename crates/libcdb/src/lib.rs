@@ -7,6 +7,8 @@ pub mod editor;
 pub mod fake;
 pub mod history;
 pub mod learn;
+#[cfg(feature = "wifi")]
+pub mod net;
 pub mod ptp;
 pub mod safety;
 pub mod settings;

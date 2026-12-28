@@ -121,6 +121,7 @@ crates/libcdb/         library, for any front end
   src/history.rs       change history for undo
   src/fake.rs          simulated A7R V for tests (feature `fake` for other crates)
   src/usb.rs           USB transport
+  src/net.rs           PTP over a network, experimental (feature `wifi`, off by default)
   src/usb/list.rs      finding cameras (not on Android, where the system does)
   src/usb/macos.rs     taking the camera from the photo import of macOS
 crates/cdb/            command line

@@ -4,12 +4,12 @@ use std::{fmt, io, thread, time::Duration};
 
 use crate::safety::{Button, Operation, WritableProperty};
 
-const HEADER_LEN: usize = 12;
+pub(crate) const HEADER_LEN: usize = 12;
 /// Upper bound for one in-memory reply; larger transfers will need streaming.
-const MAX_REPLY: usize = 512 * 1024 * 1024;
-const COMMAND: u16 = 1;
-const DATA: u16 = 2;
-const RESPONSE: u16 = 3;
+pub(crate) const MAX_REPLY: usize = 512 * 1024 * 1024;
+pub(crate) const COMMAND: u16 = 1;
+pub(crate) const DATA: u16 = 2;
+pub(crate) const RESPONSE: u16 = 3;
 const RESPONSE_OK: u16 = 0x2001;
 const SESSION_ALREADY_OPEN: u16 = 0x201E;
 /// Sony `SDIO_SetExtDevicePropValue`, reachable only through a [`WritableProperty`].
@@ -241,7 +241,7 @@ struct Container {
     payload: Vec<u8>,
 }
 
-fn container(kind: u16, code: u16, transaction: u32, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn container(kind: u16, code: u16, transaction: u32, payload: &[u8]) -> Vec<u8> {
     let length = u32::try_from(HEADER_LEN + payload.len()).unwrap_or(u32::MAX);
     let mut bytes = length.to_le_bytes().to_vec();
     bytes.extend(kind.to_le_bytes());
