@@ -1,6 +1,6 @@
 //! Generic PTP: datasets, USB containers and transactions.
 
-use std::{fmt, io};
+use std::{fmt, io, thread, time::Duration};
 
 use crate::safety::{Button, Operation, WritableProperty};
 
@@ -69,6 +69,12 @@ pub trait Wire {
     /// # Errors
     /// Fails when the connection does, or on timeout.
     fn receive(&mut self, buffer: &mut [u8]) -> io::Result<()>;
+
+    /// How long to really wait for something that takes a camera `duration`. Only a
+    /// simulated camera, which has no work to wait for, returns less.
+    fn scale(&self, duration: Duration) -> Duration {
+        duration
+    }
 }
 
 /// An open PTP session.
@@ -103,6 +109,16 @@ impl<W: Wire> Session<W> {
             }
         }
         Ok(session)
+    }
+
+    /// How long to wait for something that takes a real camera `duration`.
+    pub(crate) fn scale(&self, duration: Duration) -> Duration {
+        self.wire.scale(duration)
+    }
+
+    /// Gives the camera time to work.
+    pub(crate) fn pause(&self, duration: Duration) {
+        thread::sleep(self.scale(duration));
     }
 
     /// Closes the session.

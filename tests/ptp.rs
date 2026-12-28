@@ -126,3 +126,18 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn a_real_connection_never_shortens_waits() {
+    struct Real;
+    impl Wire for Real {
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn receive(&mut self, _: &mut [u8]) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let wait = std::time::Duration::from_secs(10);
+    assert_eq!(Real.scale(wait), wait);
+}

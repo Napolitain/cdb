@@ -4,7 +4,7 @@
 //! properties of a real A7R V (text values blanked). Tests can lock settings, make
 //! one setting affect another, or make the camera misbehave.
 
-use std::{collections::VecDeque, io};
+use std::{collections::VecDeque, io, time::Duration};
 
 use crate::{
     ptp::{Reader, Value, Wire},
@@ -23,6 +23,9 @@ const PIXEL_SHIFT_FORCES: [(u16, u128); 5] = [
     (0xD0D9, 1),
     (0xD15B, 1),
 ];
+
+/// How many times faster than a real camera this one works.
+const SPEED: u32 = 100;
 
 /// Reaction to a property being written.
 type Rule = fn(&mut FakeCamera, u16);
@@ -362,6 +365,10 @@ impl Wire for &mut FakeCamera {
         buffer.copy_from_slice(bytes);
         self.position = end;
         Ok(())
+    }
+
+    fn scale(&self, duration: Duration) -> Duration {
+        duration / SPEED
     }
 }
 

@@ -9,7 +9,6 @@ use std::{
     fs, io,
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 
@@ -22,7 +21,7 @@ use crate::{
 
 /// Properties that change during this many looks, untouched, are ignored.
 const SETTLING_LOOKS: u32 = 10;
-const LOOK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 200 });
+const LOOK_INTERVAL: Duration = Duration::from_millis(200);
 
 /// A name given by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -256,7 +255,7 @@ fn settle<W: Wire>(session: &mut Session<W>) -> Result<BTreeSet<u16>> {
     let mut noise = BTreeSet::new();
     let mut before = sony::properties(session)?;
     for _ in 0..SETTLING_LOOKS {
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
         let after = sony::properties(session)?;
         noise.extend(watch::compare(&before, &after).iter().map(|e| e.code));
         before = after;

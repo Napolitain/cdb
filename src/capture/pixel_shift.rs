@@ -9,7 +9,6 @@
 use std::{
     io,
     path::Path,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -32,7 +31,7 @@ const SHORTEST_INTERVAL: u128 = 0xFFFF;
 const STATUS: u16 = 0xD23C;
 const NOT_SHOOTING: u128 = 0;
 /// Allowance for each shot besides its exposure and interval. An estimate, not from Sony.
-const SHOT_TIME: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 2000 });
+const SHOT_TIME: Duration = Duration::from_millis(2000);
 
 /// Checks that the camera's Pixel Shift mode is on or off, as `wanted`.
 ///
@@ -152,12 +151,12 @@ fn copy_earlier<W: Wire>(
 ) -> Result<()> {
     let start = Instant::now();
     while copy_ready(session, directory, saved)? {
-        if stopped() || start.elapsed() >= patience(burst.exposure) {
+        if stopped() || start.elapsed() >= session.scale(patience(burst.exposure)) {
             return Err(failure(
                 "the camera is still preparing earlier photos, so nothing was pressed",
             ));
         }
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
     }
     if stopped() {
         return Err(failure("stopped before pressing anything"));
@@ -173,12 +172,13 @@ fn collect<W: Wire>(
     stopped: &impl Fn() -> bool,
     saved: &mut impl FnMut(Saved) -> io::Result<u32>,
 ) -> Result<()> {
-    let mut deadline = Instant::now() + burst.limit();
+    let mut deadline = Instant::now() + session.scale(burst.limit());
+    let gap = session.scale(burst.gap());
     let mut arrived = 0;
     loop {
         copy_ready(session, directory, &mut |photo| {
             arrived = saved(photo)?;
-            deadline = deadline.max(Instant::now() + burst.gap());
+            deadline = deadline.max(Instant::now() + gap);
             Ok(())
         })?;
         let properties = sony::properties(session)?;
@@ -197,7 +197,7 @@ fn collect<W: Wire>(
                 "the camera sends nothing more"
             }));
         }
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
     }
 }
 

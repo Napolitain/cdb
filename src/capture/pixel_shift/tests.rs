@@ -133,7 +133,8 @@ fn slow_copying_does_not_use_up_the_time_to_wait() -> io::Result<()> {
     }
     let mut limit = Duration::ZERO;
     let result = Session::open(&mut camera).and_then(|mut session| {
-        limit = Burst::read(&sony::properties(&mut session)?)?.limit();
+        let burst = Burst::read(&sony::properties(&mut session)?)?;
+        limit = session.scale(burst.limit());
         shoot(&mut session, home.path(), &|| false, &mut |_| {
             std::thread::sleep(limit / 3);
             Ok(())

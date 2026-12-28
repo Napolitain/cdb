@@ -1,6 +1,6 @@
 //! Sony's PTP extension ("Camera Control PTP"), read side only.
 
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 use crate::ptp::{Error, Reader, Result, Session, Value, Wire};
 
@@ -52,7 +52,7 @@ pub fn connect<W: Wire>(session: &mut Session<W>) -> Result<Capabilities> {
         if !data.is_empty() {
             break;
         }
-        thread::sleep(Duration::from_millis(50));
+        session.pause(Duration::from_millis(50));
         data = session.read(0x9202, &[PROTOCOL, 1])?;
     }
     let capabilities = Capabilities::decode(&data)?;

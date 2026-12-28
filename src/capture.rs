@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -33,11 +32,11 @@ const FOCUS_STATE: u16 = 0xD213;
 const FOCUS_DECIDED: [u128; 4] = [2, 3, 6, 7];
 const SHUTTER_SPEED: u16 = 0xD20D;
 /// How long to hold the shutter button while the camera focuses.
-const FOCUS_TIME: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1000 });
+const FOCUS_TIME: Duration = Duration::from_millis(1000);
 /// How long a photo may take to arrive, besides its exposure.
-const ARRIVAL_TIME: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 10_000 });
+const ARRIVAL_TIME: Duration = Duration::from_millis(10_000);
 /// Pause between looks at the camera.
-const LOOK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 100 });
+const LOOK_INTERVAL: Duration = Duration::from_millis(100);
 
 /// A photo copied to the computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,10 +142,10 @@ fn hold_shutter<W: Wire>(session: &mut Session<W>) -> Result<()> {
     let start = Instant::now();
     loop {
         let properties = sony::properties(session)?;
-        if can_release(&properties) || start.elapsed() >= FOCUS_TIME {
+        if can_release(&properties) || start.elapsed() >= session.scale(FOCUS_TIME) {
             return Ok(());
         }
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
     }
 }
 
@@ -187,7 +186,7 @@ pub fn shoot<W: Wire>(
     copy_ready(session, directory, saved)?;
     press_shutter(session)?;
 
-    let limit = patience(exposure);
+    let limit = session.scale(patience(exposure));
     let start = Instant::now();
     let mut count = 0;
     loop {
@@ -204,7 +203,7 @@ pub fn shoot<W: Wire>(
                  cap, or use `cdb set focus-mode=manual`",
             ));
         }
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
     }
 }
 
@@ -224,7 +223,7 @@ pub fn shoot_series<W: Wire>(
     for index in 0..count {
         let due = every * index;
         while start.elapsed() < due && !stopped() {
-            thread::sleep(LOOK_INTERVAL.min(due.saturating_sub(start.elapsed())));
+            session.pause(LOOK_INTERVAL.min(due.saturating_sub(start.elapsed())));
         }
         if stopped() {
             break;
@@ -251,7 +250,7 @@ pub fn copy_until<W: Wire>(
         if limit.is_some_and(|limit| start.elapsed() >= limit) || stopped() {
             return Ok(());
         }
-        thread::sleep(LOOK_INTERVAL);
+        session.pause(LOOK_INTERVAL);
     }
 }
 

@@ -1,6 +1,6 @@
 //! Named camera settings: reading, explaining and changing them.
 
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 use crate::{
     ptp::{Result, Session, Value, Wire},
@@ -21,7 +21,7 @@ const PRIORITY: u16 = 0xD25A;
 const COMPUTER: u8 = 1;
 /// How often and how long to wait for the camera to report a change.
 const CHECKS: u32 = 40;
-const CHECK_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 50 });
+const CHECK_INTERVAL: Duration = Duration::from_millis(50);
 /// How many more times to try locked settings. An A7R V takes about 0.1 seconds to
 /// unlock the shutter speed after a mode change.
 const UNLOCK_CHECKS: u32 = 10;
@@ -411,7 +411,7 @@ fn apply_all<W: Wire>(
         }
         if pending.len() == before {
             patience -= 1;
-            thread::sleep(CHECK_INTERVAL);
+            session.pause(CHECK_INTERVAL);
         }
     }
     outcome
@@ -501,7 +501,7 @@ fn await_value<W: Wire>(session: &mut Session<W>, code: u16, wanted: &Value) -> 
         {
             return Ok(true);
         }
-        thread::sleep(CHECK_INTERVAL);
+        session.pause(CHECK_INTERVAL);
     }
     Ok(false)
 }
