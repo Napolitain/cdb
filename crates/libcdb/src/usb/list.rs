@@ -4,6 +4,8 @@ use std::io;
 
 use nusb::{DeviceInfo, MaybeFuture};
 
+#[cfg(target_os = "macos")]
+use super::macos;
 use super::{Connection, STILL_IMAGE_CLASS};
 
 /// How a connected camera is presented to the user.
@@ -83,5 +85,18 @@ impl Camera {
     pub fn open(&self) -> io::Result<Connection> {
         let device = self.info.open().wait().map_err(io::Error::from)?;
         super::connect(&device, self.interface)
+    }
+
+    /// Opens the camera's PTP interface like [`Camera::open`]. If the service of macOS for
+    /// importing photos holds the camera, that is stopped first, unless Photos or Image Capture
+    /// is running. macOS starts it again when it is needed.
+    ///
+    /// # Errors
+    /// Fails if the camera is gone, in use by another program, or lacks the expected endpoints.
+    pub fn take(&self) -> io::Result<Connection> {
+        #[cfg(target_os = "macos")]
+        return macos::take(self.info.location_id(), self.interface, || self.open());
+        #[cfg(not(target_os = "macos"))]
+        self.open()
     }
 }

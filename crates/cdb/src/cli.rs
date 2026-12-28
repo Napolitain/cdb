@@ -27,6 +27,8 @@ use libcdb::{
 };
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(200);
+/// Opening the camera is much faster unless another program had it.
+const SLOW_OPENING: Duration = Duration::from_secs(1);
 /// Set by Ctrl-C, so that `watch` can close its session properly.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -268,15 +270,28 @@ fn run(cli: &Cli, home: &Path, input: &mut impl BufRead, out: &mut impl Write) -
     }
     let idle = usb::without_ptp(usb::SONY)?;
     let index = select(&listings, cli.device.as_deref(), &idle)?;
-    let connection = cameras[index].open().map_err(|error| {
+    let start = Instant::now();
+    let connection = open(&cameras[index]).map_err(|error| {
         failure(&format!(
             "cannot open the camera: {error}\n\
-             Another program may be using it: quit Photos, Image Capture and Sony apps.\n\
-             On macOS, run `killall -9 ptpcamerad`, then retry.\n\
+             Another program may be using it: quit Photos, Image Capture and Sony apps, then retry.\n\
+             On macOS, `killall -9 ptpcamerad` stops the service that imports photos.\n\
              On Linux, check your udev permissions."
         ))
     })?;
+    if start.elapsed() > SLOW_OPENING {
+        eprintln!("cdb: another program was using the camera, so this took a while");
+    }
     query(connection, cli, home, input, out)
+}
+
+/// Opens the camera. `$CDB_KEEP_PTPCAMERAD` leaves the service of macOS alone.
+fn open(camera: &usb::Camera) -> io::Result<usb::Connection> {
+    if env::var_os("CDB_KEEP_PTPCAMERAD").is_some() {
+        camera.open()
+    } else {
+        camera.take()
+    }
 }
 
 fn failure(message: &str) -> Error {

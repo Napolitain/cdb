@@ -37,6 +37,11 @@ Commands that change the camera accept `--dry-run`. Most commands accept `--json
 `--device ID` chooses between cameras. Presets and history live in `~/.cdb`, or in
 `$CDB_HOME`.
 
+On macOS, the system service `ptpcamerad` opens every camera so that photos can be imported, and
+only one program can use a camera at a time. When it is in the way, cdb stops it and macOS
+starts it again later; nothing is switched off. cdb leaves it alone while Photos or Image Capture is
+open, or if `CDB_KEEP_PTPCAMERAD` is set. An import by another program would be interrupted.
+
 Every change is read back from the camera before it is reported as done. cdb names
 about 195 settings: image, drive, exposure, color, focus, movie and display. A
 configuration holds those that can be changed at the time, so it is not a full backup
@@ -116,6 +121,7 @@ crates/libcdb/         library, for any front end
   src/fake.rs          simulated A7R V for tests (feature `fake` for other crates)
   src/usb.rs           USB transport
   src/usb/list.rs      finding cameras (not on Android, where the system does)
+  src/usb/macos.rs     taking the camera from the photo import of macOS
 crates/cdb/            command line
   src/cli.rs           parsing and printing
   src/main.rs          binary (keep it thin, excluded from coverage and mutation)

@@ -18,6 +18,9 @@ use crate::ptp::Wire;
 #[cfg(not(target_os = "android"))]
 mod list;
 #[cfg(not(target_os = "android"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(not(target_os = "android"))]
 pub use list::{Camera, Listing, cameras, without_ptp};
 
 const STILL_IMAGE_CLASS: u8 = 6;
