@@ -30,6 +30,10 @@ These rules are absolute and override every feature request in this repository:
 Linux, macOS and Windows are all supported targets. macOS is developed first. Keep
 platform-specific code behind the transport layer, and keep CI passing on all three.
 
+The Android app is one more front end. `android/bridge` only converts types; camera logic
+and safety rules belong in `crates/libcdb`. Neither `libcdb` nor `cdb` may depend on it, on
+UniFFI or on JNI.
+
 ## Working Policy
 
 Read `README.md`, the relevant source, build configuration, hooks and CI before

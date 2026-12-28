@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">cdb</string>
+    <string name="shoot">Photo</string>
+    <string name="tether">Tether</string>
+    <string name="stop">Stop</string>
+    <string name="undo">Undo</string>
+    <string name="refresh">Refresh</string>
+    <string name="cancel">Cancel</string>
+    <string name="change">Change</string>
+    <string name="locked">locked by the camera</string>
+    <string name="no_camera">No camera. Turn it on, set USB Connection Mode to Remote Shooting, and connect it.</string>
+    <string name="not_allowed">Android did not allow the use of the camera. Tap Refresh to ask again.</string>
+    <string name="connecting">Connecting…</string>
+    <string name="connected">%s connected</string>
+    <string name="shooting">Taking a photo…</string>
+    <string name="tethering">Photos on the camera. They are copied here.</string>
+    <string name="unplugged">Camera disconnected</string>
+    <string name="nothing">Nothing to change</string>
+    <string name="changed">%1$s: %2$s → %3$s</string>
+    <string name="unchanged">%1$s stays %2$s: %3$s</string>
+    <string name="copied">%1$s (%2$s) is in the gallery</string>
+    <string name="work">Copying photos</string>
+</resources>

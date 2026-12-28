@@ -1,0 +1,50 @@
+[package]
+name = "cdb-android"
+description = "Lets the Android app use libcdb"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+# Not a member of the main workspace, so that the command line does not get its dependencies.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "bindgen"
+required-features = ["bindgen"]
+
+[features]
+# The program that writes the Kotlin side.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+libcdb = { path = "../../crates/libcdb" }
+uniffi = "0.33.0"
+
+[dev-dependencies]
+libcdb = { path = "../../crates/libcdb", features = ["fake"] }
+tempfile = "3.27.0"
+
+[lints.rust]
+# Allowed only where the descriptor from Android is taken.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+cargo_common_metadata = "allow"
+multiple_crate_versions = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+cognitive_complexity = "warn"
+
+# Unwinds, unlike cdb, so that a bug becomes an exception in Kotlin instead of a crash.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

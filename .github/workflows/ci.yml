@@ -39,8 +39,22 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2.9.2
 
-            # Needs no Android NDK, because nothing is linked.
             - run: cargo clippy --locked -p libcdb --all-features --target aarch64-linux-android -- -D warnings
+
+            - name: The command line does not depend on Android's tools
+              run: '! cargo tree --locked --workspace --target all --all-features --prefix none | grep -E "^(uniffi|jni|cdb-android)"'
+
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: temurin
+                  java-version: 21
+
+            - name: Android SDK
+              run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+
+            - name: App and lint
+              working-directory: android
+              run: ./gradlew --console=plain :app:assembleDebug :app:lintDebug
 
     platforms:
         strategy:

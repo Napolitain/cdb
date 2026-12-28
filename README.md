@@ -94,8 +94,8 @@ and `watch` show. They never make a property writable.
 - **Safe by design:** stock firmware only. cdb never modifies firmware, and refuses
   any PTP operation, and any write to a property, that is not on its allowlists
   (`crates/libcdb/src/safety.rs`).
-- **Platforms:** Linux, macOS and Windows, with macOS developed first. The library also
-  compiles for Android, but there is no app yet.
+- **Platforms:** Linux, macOS and Windows, with macOS developed first. There is also an app
+  for [Android](#android-app).
 - **Transport:** USB first, Wi-Fi (PTP/IP) later.
 
 See [AGENTS.md](AGENTS.md) for the safety, working, verification and commit policies.
@@ -120,7 +120,31 @@ crates/cdb/            command line
   src/cli.rs           parsing and printing
   src/main.rs          binary (keep it thin, excluded from coverage and mutation)
 crates/*/tests/        integration tests
+android/bridge/        lets the app use the library (Rust and UniFFI, own workspace)
+android/app/           Android app (Kotlin)
 ```
+
+## Android app
+
+The app in `android/` shows the camera's settings and changes them, undoes changes, takes
+photos and tethers. Photos go to the cards and to `DCIM/cdb` in the phone's gallery. It uses
+the same library as the command line, with the same allowlists. The phone needs Android 13,
+a 64-bit ARM processor and USB host mode.
+
+Connect the camera to the phone with a USB data cable, set to Remote Shooting, and allow the
+access. If another app such as the gallery opens first, close it.
+
+To build it, install the Android SDK with platform 37.2, build tools 37.0.0 and NDK
+30.0.16248370, and a JDK 21:
+
+```sh
+rustup target add aarch64-linux-android
+cd android
+ANDROID_HOME=/path/to/sdk ./gradlew :app:assembleDebug :app:lintDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+`android/bridge` is not in the main workspace, so `cdb` gets none of its dependencies.
 
 ## Development
 

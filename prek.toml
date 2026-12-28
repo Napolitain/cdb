@@ -51,7 +51,39 @@ pass_filenames = false
 stages = ["pre-commit", "pre-push"]
 priority = 30
 
+# The Android bridge has its own workspace. The checks are the same.
+
+[[repos.hooks]]
+id = "bridge-fmt"
+name = "cargo fmt (Android bridge)"
+language = "system"
+entry = "cargo fmt --manifest-path android/bridge/Cargo.toml"
+files = "^android/bridge/.*\\.rs$"
+pass_filenames = false
+stages = ["pre-commit"]
+priority = 10
+
+[[repos.hooks]]
+id = "bridge-clippy"
+name = "clippy (Android bridge)"
+language = "system"
+entry = "cargo clippy --locked --manifest-path android/bridge/Cargo.toml --all-targets --quiet -- -D warnings"
+files = "^(android/bridge|crates/libcdb)/"
+pass_filenames = false
+stages = ["pre-commit", "pre-push"]
+priority = 30
+
 # pre-push
+
+[[repos.hooks]]
+id = "bridge-test"
+name = "cargo test (Android bridge)"
+language = "system"
+entry = "cargo test --locked --manifest-path android/bridge/Cargo.toml --quiet"
+files = "^(android/bridge|crates/libcdb)/"
+pass_filenames = false
+stages = ["pre-push"]
+priority = 40
 
 [[repos.hooks]]
 id = "cargo-test"

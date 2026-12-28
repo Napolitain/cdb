@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sony (0x054C) with a PTP interface: a camera in Remote Shooting mode. -->
+<resources>
+    <usb-device class="6" protocol="1" subclass="1" vendor-id="1356" />
+</resources>
