@@ -483,7 +483,12 @@ impl<O: Write> Observer for View<'_, O> {
             return writeln!(self.out, "{:#}", report_json(report));
         }
         for Change { name, from, to } in &report.changes {
-            writeln!(self.out, "{name}: {from} -> {to}")?;
+            let note = if report.locked.contains(name) {
+                "  (locked now, unless another change unlocks it)"
+            } else {
+                ""
+            };
+            writeln!(self.out, "{name}: {from} -> {to}{note}")?;
         }
         for failed in &report.failed {
             let Change { name, from, to } = &failed.change;
@@ -532,6 +537,7 @@ fn report_json(report: &Report) -> Json {
     json!({
         "changes": report.changes.iter().map(change_json).collect::<Json>(),
         "failed": failed.collect::<Json>(),
+        "locked": report.locked,
     })
 }
 

@@ -29,6 +29,8 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// Changes that did not happen.
     pub failed: Vec<Failure>,
+    /// After a dry run, the names of the changes that the camera has locked now.
+    pub locked: Vec<String>,
     /// The error that ended the work early, such as a lost connection.
     pub stopped: Option<Error>,
 }
@@ -128,6 +130,7 @@ impl<'a, W: Wire> Editor<'a, W> {
         let changes = settings::plan(self.properties, wanted).map_err(failure)?;
         if dry_run || changes.is_empty() {
             return Ok(Report {
+                locked: settings::locked(self.properties, &changes),
                 changes,
                 ..Report::default()
             });
@@ -137,6 +140,7 @@ impl<'a, W: Wire> Editor<'a, W> {
         Ok(Report {
             changes: outcome.applied,
             failed: outcome.failed,
+            locked: Vec::new(),
             stopped,
         })
     }

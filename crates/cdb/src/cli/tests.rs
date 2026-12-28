@@ -241,6 +241,41 @@ fn dry_run_writes_nothing() -> std::io::Result<()> {
 }
 
 #[test]
+fn dry_run_says_what_is_locked() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    let set = ["set", "iso=800", "pixel-shift-shots=4", "--dry-run"];
+    let (output, result) = run_in(home.path(), &mut camera, &set);
+    assert!(result.is_ok());
+    assert!(output.contains("iso: auto -> 800\n"));
+    assert!(output.contains("pixel-shift-shots: 0 -> 4  (locked now"));
+    let (output, _) = run_in(home.path(), &mut camera, &[&set[..], &["--json"]].concat());
+    let json: Json = serde_json::from_str(&output)?;
+    assert_eq!(json["locked"], serde_json::json!(["pixel-shift-shots"]));
+    assert!(camera.writes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn sixteen_pixel_shift_shots_are_left_to_the_menu() -> std::io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut camera = FakeCamera::a7r5();
+    camera.pixel_shift_on(1);
+    camera.property(0xD23A).choices = Choices::List {
+        settable: [1, 4, 16].map(Value::Unsigned).to_vec(),
+        reported: Vec::new(),
+    };
+    let (output, result) = run_in(home.path(), &mut camera, &["set", "pixel-shift-shots=16"]);
+    assert!(result.is_err());
+    assert!(output.contains("only in the camera's own menu"), "{output}");
+    assert_eq!(camera.property(0xD23A).current, Value::Unsigned(1));
+    let (_, result) = run_in(home.path(), &mut camera, &["set", "pixel-shift-shots=4"]);
+    assert!(result.is_ok());
+    assert_eq!(camera.property(0xD23A).current, Value::Unsigned(4));
+    Ok(())
+}
+
+#[test]
 fn changes_can_be_undone_one_command_at_a_time() -> std::io::Result<()> {
     let home = tempfile::tempdir()?;
     let mut camera = FakeCamera::a7r5();

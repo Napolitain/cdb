@@ -95,6 +95,17 @@ fn only_the_shutter_can_be_pressed() {
 }
 
 #[test]
+fn only_one_or_four_pixel_shift_shots_are_written() -> Result<(), ForbiddenProperty> {
+    let shots = WritableProperty::try_from(0xD23A)?;
+    for value in 0..=u16::MAX {
+        assert_eq!(shots.allows(&value.to_le_bytes()), [1, 4].contains(&value));
+    }
+    assert!(!shots.allows(&[4]));
+    assert!(WritableProperty::try_from(0xD21E)?.allows(&[16, 0, 0, 0]));
+    Ok(())
+}
+
+#[test]
 fn pixel_shift_is_never_switched_or_cancelled() {
     // Sony's PTP 2 reference (page 27) does not list these controls for the ILCE-7RM5.
     let undocumented = [0xD2D3, 0xD2D4];

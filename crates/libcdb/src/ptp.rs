@@ -151,8 +151,14 @@ impl<W: Wire> Session<W> {
     /// Writes the encoded `value` to a property.
     ///
     /// # Errors
-    /// Fails if the camera refuses or the connection fails.
+    /// Fails if Sony or the camera does not allow the value, or the connection fails.
     pub fn set_property(&mut self, property: WritableProperty, value: &[u8]) -> Result<()> {
+        if !property.allows(value) {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("property {:#06x} may not get this value", property.code()),
+            )));
+        }
         let (code, name) = SET_PROPERTY;
         self.transact(code, name, &[u32::from(property.code())], Some(value))
             .map(drop)

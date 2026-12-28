@@ -446,3 +446,14 @@ fn a_setting_that_unlocks_late_is_waited_for() {
     let (outcome, _) = change(&mut camera, &[("iso", "800")]);
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
 }
+
+#[test]
+fn a_value_that_sony_forbids_is_not_sent() -> Result<()> {
+    let mut camera = FakeCamera::a7r5();
+    let shots = WritableProperty::try_from(0xD23A).map_err(std::io::Error::other)?;
+    let mut session = Session::open(&mut camera)?;
+    assert!(session.set_property(shots, &[16, 0]).is_err());
+    session.close()?;
+    assert!(!camera.requests.contains(&0x9205));
+    Ok(())
+}

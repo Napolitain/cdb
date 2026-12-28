@@ -274,6 +274,15 @@ impl WritableProperty {
     pub const fn code(self) -> u16 {
         self.0
     }
+
+    /// Whether Sony allows writing this encoded value, even if the camera lists it.
+    ///
+    /// Camera Control PTP 3 Reference, Pixel Shift Shooting Number: "When setting this device
+    /// property, do not use other than 1 Sheet (0x0001) and 4 Sheets (0x0004)."
+    #[must_use]
+    pub const fn allows(self, value: &[u8]) -> bool {
+        self.0 != 0xD23A || matches!(value, [1 | 4, 0])
+    }
 }
 
 impl TryFrom<u16> for WritableProperty {

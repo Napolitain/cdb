@@ -344,6 +344,18 @@ pub fn plan(
     Ok(changes)
 }
 
+/// The names of the `changes` that the camera would refuse now. Another change can unlock them.
+#[must_use]
+pub fn locked(properties: &Properties, changes: &[Change]) -> Vec<String> {
+    let is_locked = |change: &&Change| {
+        find(&change.name)
+            .and_then(|setting| properties.get(setting.code))
+            .is_some_and(|property| property.access() != Access::Writable)
+    };
+    let locked = changes.iter().filter(is_locked);
+    locked.map(|change| change.name.clone()).collect()
+}
+
 enum Attempt {
     Applied,
     Locked,
@@ -445,6 +457,11 @@ fn attempt<W: Wire>(session: &mut Session<W>, change: &Change) -> Result<Attempt
     let Some(bytes) = value.encode(property.datatype) else {
         return Ok(Attempt::Rejected("cannot encode this value".to_owned()));
     };
+    if WritableProperty::try_from(setting.code).is_ok_and(|property| !property.allows(&bytes)) {
+        return Ok(Attempt::Rejected(
+            "Sony allows this value only in the camera's own menu".to_owned(),
+        ));
+    }
     // The camera can drop a change that comes too soon after another one.
     for _ in 0..2 {
         match write_raw(session, setting.code, &bytes) {
