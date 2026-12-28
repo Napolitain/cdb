@@ -18,7 +18,7 @@ use crate::{
 
 /// How the simulated camera behaves on the network.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Manner {
+pub(super) enum Manner {
     Good,
     Refuses,
     /// Sends a packet of this type instead of data.
@@ -26,7 +26,10 @@ enum Manner {
 }
 
 /// Puts the simulated camera on a real network connection, until the computer leaves.
-fn serve(mut camera: FakeCamera, manner: Manner) -> io::Result<(u16, JoinHandle<FakeCamera>)> {
+pub(super) fn serve(
+    mut camera: FakeCamera,
+    manner: Manner,
+) -> io::Result<(u16, JoinHandle<FakeCamera>)> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let camera = thread::spawn(move || {

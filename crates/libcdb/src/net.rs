@@ -4,7 +4,7 @@
 //! the same. Sources: Sony's "Camera Control PTP 3 Reference" (pages 36 to 41), the packets in
 //! gPhoto's PTP/IP documentation, and `camlibs/ptp2/ptpip.c` of libgphoto2.
 //!
-//! Nothing here is encrypted. The streams must come from a tunnel to the camera.
+//! [`Connection`] encrypts nothing. Its streams come from the SSH tunnel of [`ssh`].
 
 use std::{
     io::{self, Read, Write},
@@ -14,6 +14,9 @@ use std::{
 };
 
 use crate::ptp::{COMMAND, DATA, HEADER_LEN, MAX_REPLY, RESPONSE, Reader, Wire, container};
+
+pub mod known;
+pub mod ssh;
 
 /// Port of the camera for PTP/IP.
 pub const PORT: u16 = 15740;

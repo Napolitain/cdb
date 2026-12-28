@@ -10,12 +10,15 @@ publish.workspace = true
 # The simulated camera, for the tests of crates that use this one.
 fake = []
 # Experimental: PTP over a network connection.
-wifi = []
+wifi = ["dep:russh", "dep:tokio"]
 
 [dependencies]
 nusb = "0.2.9"
+# Only what the camera needs: Sony names aes128-ctr as the cipher.
+russh = { version = "0.67.1", optional = true, default-features = false, features = ["cipher-aes-ctr", "key-ecdsa", "key-rsa", "ring"] }
 serde_json.workspace = true
 toml = "1.2.3"
+tokio = { version = "1.55.1", optional = true, default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 proptest.workspace = true
